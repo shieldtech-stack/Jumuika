@@ -1,0 +1,283 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  phone        String   @unique
+  email        String?  @unique
+  name         String
+  passwordHash String
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  memberships           GroupMember[]
+  auditLogs             AuditLog[]           @relation("AuditActor")
+  recordedPayments      PaymentTransaction[] @relation("RecordedBy")
+  createdJournalEntries JournalEntry[]       @relation("JournalCreatedBy")
+}
+
+model Group {
+  id               String   @id @default(cuid())
+  name             String
+  location         String?
+  registrationType String?
+  paybill          String?
+  accountPrefix    String?
+  currency         String   @default("KES")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  members                 GroupMember[]
+  roles                   Role[]
+  activities              GroupActivity[]
+  funds                   FinancialFund[]
+  accounts                FinancialAccount[]
+  contributionPlans       ContributionPlan[]
+  contributionObligations ContributionObligation[]
+  contributions           Contribution[]
+  paymentTransactions     PaymentTransaction[]
+  journalEntries          JournalEntry[]
+  auditLogs               AuditLog[]
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  groupId     String
+  name        String
+  description String?
+  isSystem    Boolean  @default(false)
+  permissions String   @default("[]") // JSON array of permission keys
+  createdAt   DateTime @default(now())
+
+  group   Group         @relation(fields: [groupId], references: [id])
+  members GroupMember[]
+
+  @@unique([groupId, name])
+}
+
+model GroupMember {
+  id        String   @id @default(cuid())
+  groupId   String
+  userId    String
+  roleId    String?
+  memberNo  String?
+  status    String   @default("ACTIVE") // ACTIVE, SUSPENDED, EXITED
+  joinedAt  DateTime @default(now())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  group Group @relation(fields: [groupId], references: [id])
+  user  User  @relation(fields: [userId], references: [id])
+  role  Role? @relation(fields: [roleId], references: [id])
+
+  obligations   ContributionObligation[]
+  contributions Contribution[]
+
+  @@unique([groupId, userId])
+  @@unique([groupId, memberNo])
+}
+
+model GroupActivity {
+  id        String   @id @default(cuid())
+  groupId   String
+  key       String   // SAVINGS, LOANS, MERRY_GO_ROUND, WELFARE, DEVELOPMENT
+  name      String
+  isEnabled Boolean  @default(true)
+  config    String   @default("{}") // JSON
+  createdAt DateTime @default(now())
+
+  group Group @relation(fields: [groupId], references: [id])
+
+  @@unique([groupId, key])
+}
+
+model FinancialFund {
+  id        String   @id @default(cuid())
+  groupId   String
+  name      String
+  type      String   // SAVINGS, LOANS, WELFARE, DEVELOPMENT, GENERAL
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  group             Group              @relation(fields: [groupId], references: [id])
+  accounts          FinancialAccount[]
+  contributionPlans ContributionPlan[]
+  journalLines      JournalLine[]
+
+  @@unique([groupId, name])
+}
+
+model FinancialAccount {
+  id         String   @id @default(cuid())
+  groupId    String
+  fundId     String?
+  code       String
+  name       String
+  type       String   // ASSET, LIABILITY, EQUITY, INCOME, EXPENSE
+  normalSide String   // DEBIT, CREDIT
+  isSystem   Boolean  @default(false)
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+
+  group Group          @relation(fields: [groupId], references: [id])
+  fund  FinancialFund? @relation(fields: [fundId], references: [id])
+  lines JournalLine[]
+
+  @@unique([groupId, code])
+}
+
+model ContributionPlan {
+  id            String    @id @default(cuid())
+  groupId       String
+  fundId        String
+  name          String
+  purpose       String?
+  amountType    String    @default("FIXED") // FIXED, VARIABLE
+  amount        Int
+  frequency     String    // DAILY, WEEKLY, MONTHLY, QUARTERLY, ANNUAL, ONE_TIME, EVENT
+  dueDay        String?
+  graceDays     Int       @default(0)
+  penaltyAmount Int       @default(0)
+  isMandatory   Boolean   @default(true)
+  startDate     DateTime?
+  endDate       DateTime?
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  group         Group                    @relation(fields: [groupId], references: [id])
+  fund          FinancialFund            @relation(fields: [fundId], references: [id])
+  obligations   ContributionObligation[]
+  contributions Contribution[]
+}
+
+model ContributionObligation {
+  id          String    @id @default(cuid())
+  groupId     String
+  planId      String
+  memberId    String
+  periodLabel String    // e.g. "2026-12"
+  dueDate     DateTime?
+  amountDue   Int
+  amountPaid  Int       @default(0)
+  status      String    @default("DUE") // DUE, PARTIAL, PAID, WAIVED, OVERDUE
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  group         Group          @relation(fields: [groupId], references: [id])
+  plan          ContributionPlan @relation(fields: [planId], references: [id])
+  member        GroupMember    @relation(fields: [memberId], references: [id])
+  contributions Contribution[]
+
+  @@unique([planId, memberId, periodLabel])
+}
+
+model PaymentTransaction {
+  id           String   @id @default(cuid())
+  groupId      String
+  memberId     String?
+  channel      String   // MPESA_STK, MPESA_PAYBILL, AIRTEL, BANK, CASH, MPESA_MANUAL
+  direction    String   @default("INBOUND") // INBOUND, OUTBOUND
+  amount       Int
+  currency     String   @default("KES")
+  reference    String
+  externalRef  String?
+  status       String   @default("CONFIRMED") // PENDING, CONFIRMED, FAILED, REVERSED
+  narration    String?
+  recordedById String?
+  occurredAt   DateTime @default(now())
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  group        Group         @relation(fields: [groupId], references: [id])
+  recordedBy   User?         @relation("RecordedBy", fields: [recordedById], references: [id])
+  contribution Contribution?
+
+  @@unique([groupId, reference])
+}
+
+model Contribution {
+  id                   String   @id @default(cuid())
+  groupId              String
+  planId               String
+  memberId             String
+  obligationId         String?
+  paymentTransactionId String?  @unique
+  amount               Int
+  source               String   @default("MANUAL") // MANUAL, MPESA, BANK
+  reference            String
+  status               String   @default("CONFIRMED") // PENDING, CONFIRMED, REVERSED
+  notes                String?
+  recordedById         String?
+  occurredAt           DateTime @default(now())
+  createdAt            DateTime @default(now())
+
+  group        Group                   @relation(fields: [groupId], references: [id])
+  plan         ContributionPlan        @relation(fields: [planId], references: [id])
+  member       GroupMember             @relation(fields: [memberId], references: [id])
+  obligation   ContributionObligation? @relation(fields: [obligationId], references: [id])
+  payment      PaymentTransaction?     @relation(fields: [paymentTransactionId], references: [id])
+  journalEntry JournalEntry?
+
+  @@unique([groupId, reference])
+}
+
+model JournalEntry {
+  id             String   @id @default(cuid())
+  groupId        String
+  contributionId String?  @unique
+  entryNo        String
+  date           DateTime @default(now())
+  description    String
+  sourceType     String   // CONTRIBUTION, MANUAL, ADJUSTMENT, REVERSAL
+  sourceId       String?
+  status         String   @default("POSTED") // POSTED, REVERSED
+  postedById     String?
+  reversalOfId   String?  @unique
+  createdAt      DateTime @default(now())
+
+  group        Group         @relation(fields: [groupId], references: [id])
+  contribution Contribution? @relation(fields: [contributionId], references: [id])
+  postedBy     User?         @relation("JournalCreatedBy", fields: [postedById], references: [id])
+  lines        JournalLine[]
+  reversalOf   JournalEntry? @relation("Reversal", fields: [reversalOfId], references: [id])
+  reversedBy   JournalEntry? @relation("Reversal")
+
+  @@unique([groupId, entryNo])
+}
+
+model JournalLine {
+  id        String  @id @default(cuid())
+  entryId   String
+  accountId String
+  fundId    String?
+  memberId  String?
+  debit     Int     @default(0)
+  credit    Int     @default(0)
+  memo      String?
+
+  entry   JournalEntry     @relation(fields: [entryId], references: [id])
+  account FinancialAccount @relation(fields: [accountId], references: [id])
+  fund    FinancialFund?   @relation(fields: [fundId], references: [id])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  groupId    String?
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String?
+  metadata   String   @default("{}") // JSON
+  createdAt  DateTime @default(now())
+
+  group Group? @relation(fields: [groupId], references: [id])
+  actor User?  @relation("AuditActor", fields: [actorId], references: [id])
+}

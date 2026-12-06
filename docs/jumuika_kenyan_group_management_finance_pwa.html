@@ -1,0 +1,1534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jumuika — Kenyan Group Management & Finance PWA</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            brand: {
+              50: '#ecfdf5',
+              100: '#d1fae5',
+              500: '#10b981',
+              600: '#059669',
+              700: '#047857',
+              900: '#064e3b'
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body { font-family: 'Inter', system-ui, sans-serif; background-color: #f8fafc; color: #0f172a; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-in { animation: fadeSlideUp 0.2s ease-out forwards; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased">
+
+  <!-- Top Bar -->
+  <header class="sticky top-0 z-30 bg-white border-b border-slate-200">
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
+      <!-- Brand + Group Switcher -->
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="9" cy="7" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 20c0-3.5 2.7-6 6-6s6 2.5 6 6"/><path d="M16 14c2.8.4 5 2.6 5 5.5"/>
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <span class="font-bold text-slate-900 tracking-tight text-base sm:text-lg">Jumuika</span>
+            <span class="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">PWA</span>
+          </div>
+          <select id="groupSwitcher" aria-label="Select Group" class="text-xs font-medium text-slate-600 bg-transparent hover:text-slate-900 focus:outline-none cursor-pointer truncate max-w-[170px] sm:max-w-[240px]">
+          </select>
+        </div>
+      </div>
+
+      <!-- Controls: Offline Toggle + Role Mode -->
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="offlineToggleBtn" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors" title="Simulate PWA Offline Mode">
+          <span id="offlineDot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          <span id="offlineLabel" class="hidden sm:inline">Online</span>
+        </button>
+
+        <div class="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200" role="group" aria-label="Switch Workspace Mode">
+          <button id="modeMemberBtn" type="button" class="px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-semibold transition-all">Member</button>
+          <button id="modeAdminBtn" type="button" class="px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-semibold transition-all">Admin</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Offline Banner -->
+    <div id="offlineBanner" class="hidden bg-amber-50 border-t border-amber-200 px-4 py-1.5 text-xs text-amber-900 flex items-center justify-between max-w-7xl mx-auto">
+      <div class="flex items-center gap-2">
+        <i data-lucide="wifi-off" class="w-3.5 h-3.5 text-amber-700 shrink-0"></i>
+        <span><strong>Offline Mode:</strong> Viewing cached group data. M-Pesa &amp; approvals are paused; cash drafts queue locally.</span>
+      </div>
+      <span id="queuedCountBadge" class="font-semibold bg-amber-200/70 px-2 py-0.5 rounded-full">0 queued</span>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="flex-1 max-w-7xl w-full mx-auto flex flex-col md:flex-row">
+    <!-- Desktop Sidebar -->
+    <aside class="hidden md:flex md:w-60 lg:w-64 shrink-0 flex-col border-r border-slate-200 bg-white px-3 py-5 gap-1">
+      <div id="sidebarUserCard" class="mb-4 p-3 rounded-xl bg-slate-50 border border-slate-200/80"></div>
+      <nav id="desktopNav" class="flex flex-col gap-1" aria-label="Primary Navigation"></nav>
+    </aside>
+
+    <!-- Main Content -->
+    <main id="mainContent" class="flex-1 px-3 sm:px-6 py-5 pb-24 md:pb-8 min-w-0"></main>
+  </div>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav id="mobileNav" class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 flex items-center justify-around px-1 py-1.5 shadow-lg" aria-label="Mobile Navigation"></nav>
+
+  <!-- Modal Backdrop -->
+  <div id="modalBackdrop" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div id="modalContainer" class="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl shadow-xl border border-slate-200 max-h-[90vh] overflow-y-auto animate-in"></div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="fixed top-20 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <script>
+    // =========================================================================
+    // 1. STATE & MULTI-TENANT SAMPLE DATA
+    // =========================================================================
+    const state = {
+      activeGroupId: 'grp_upendo',
+      mode: 'member', // 'member' | 'admin'
+      activeTab: 'home',
+      isOffline: false,
+      queuedOfflineDrafts: [],
+      charts: {},
+
+      currentUser: {
+        id: 'mem_wanjiku',
+        name: 'Wanjiku Kamau',
+        phone: '0712 345 678',
+        memberNo: 'UP-014',
+        role: 'Member & Welfare Sec.'
+      },
+
+      groups: {
+        grp_upendo: {
+          id: 'grp_upendo',
+          name: 'Upendo Community Group',
+          location: 'Kasarani, Nairobi',
+          regType: 'Self-Help Group (Social Services)',
+          paybill: '522533',
+          accountPrefix: 'UPENDO',
+          memberCount: 12,
+          modules: {
+            savings: true,
+            loans: true,
+            mgr: true,
+            welfare: true,
+            development: false
+          },
+          funds: [
+            { id: 'fund_savings', name: 'General Savings', balance: 184000, color: '#059669' },
+            { id: 'fund_loans', name: 'Table Banking Pool', balance: 96500, color: '#0284c7' },
+            { id: 'fund_welfare', name: 'Funeral Welfare', balance: 42800, color: '#7c3aed' },
+            { id: 'fund_dev', name: 'Development Fund', balance: 30000, color: '#d97706' }
+          ],
+          plans: [
+            { id: 'plan_sav', name: 'Monthly Savings', fundId: 'fund_savings', amount: 1000, frequency: 'Monthly', dueDay: '5th', penalty: 100, mandatory: true, paidThisCycle: false },
+            { id: 'plan_wel', name: 'Monthly Funeral Welfare', fundId: 'fund_welfare', amount: 200, frequency: 'Monthly', dueDay: '5th', penalty: 50, mandatory: true, paidThisCycle: true },
+            { id: 'plan_mgr', name: 'Merry-Go-Round Pot', fundId: 'fund_savings', amount: 2000, frequency: 'Monthly', dueDay: '10th', penalty: 150, mandatory: true, paidThisCycle: false }
+          ],
+          memberStats: {
+            personalSavings: 24500,
+            dividendsEarned: 1850,
+            activeLoan: {
+              id: 'LN-2026-08',
+              principal: 15000,
+              interestRate: 10,
+              method: 'Reducing Balance',
+              totalDue: 16500,
+              paid: 11000,
+              nextDueDate: '15 Dec 2026',
+              nextInstallment: 2750
+            }
+          },
+          mgrCycle: {
+            cycleName: '2026 Cycle #2',
+            potAmount: 24000,
+            contributionPerMember: 2000,
+            frequency: 'Monthly (10th)',
+            missedRule: 'Partial pot + KSh 150 penalty',
+            recipients: [
+              { order: 1, name: 'Mary Njeri', date: 'Jul 2026', status: 'Paid', amount: 24000 },
+              { order: 2, name: 'Peter Mwangi', date: 'Aug 2026', status: 'Paid', amount: 24000 },
+              { order: 3, name: 'Grace Akinyi', date: 'Sep 2026', status: 'Paid', amount: 24000 },
+              { order: 4, name: 'John Kiprop', date: 'Oct 2026', status: 'Paid', amount: 24000 },
+              { order: 5, name: 'Faith Mutua', date: 'Nov 2026', status: 'Paid', amount: 24000 },
+              { order: 6, name: 'Wanjiku Kamau (You)', date: 'Dec 2026', status: 'Next', amount: 24000 },
+              { order: 7, name: 'Brian Ochieng', date: 'Jan 2027', status: 'Waiting', amount: 24000 },
+              { order: 8, name: 'Esther Wambui', date: 'Feb 2027', status: 'Waiting', amount: 24000 }
+            ]
+          },
+          welfareEvents: [
+            {
+              id: 'we_01',
+              title: "Bereavement Support — Brian Ochieng's Mother",
+              type: 'Death-Triggered Contribution',
+              targetAmount: 12000,
+              collectedAmount: 9000,
+              perMember: 1000,
+              dueDate: '12 Dec 2026',
+              myPaid: false
+            }
+          ],
+          pendingApprovals: [
+            { id: 'apr_1', type: 'Loan Application', member: 'Brian Ochieng', amount: 12000, details: '6 months @ 10% reducing • Guarantor: Peter Mwangi', submitted: '2h ago' },
+            { id: 'apr_2', type: 'Savings Withdrawal', member: 'Grace Akinyi', amount: 4500, details: 'School fees emergency • Available savings: KSh 21,000', submitted: 'Yesterday' }
+          ],
+          unmatchedMpesa: [
+            { id: 'mp_1', transId: 'UA94K7L2M1', phone: '0722 819 304', senderName: 'SAMUEL KAMAU', refTyped: 'UPENDO-SAV', amount: 1000, time: 'Today, 11:18 AM' },
+            { id: 'mp_2', transId: 'UA94G3P8X9', phone: '0733 440 112', senderName: 'ESTHER WAMBUI', refTyped: 'WELFARE', amount: 200, time: 'Yesterday, 4:42 PM' }
+          ],
+          journalEntries: [
+            { id: 'JE-1042', date: '05 Dec 2026', desc: 'Monthly Welfare — Wanjiku Kamau', channel: 'M-Pesa STK', ref: 'UA94A1B2C3', debitAcc: 'Group M-Pesa (1010)', creditAcc: 'Funeral Welfare Fund (2030)', amount: 200 },
+            { id: 'JE-1041', date: '03 Dec 2026', desc: 'Loan Repayment — Peter Mwangi', channel: 'PayBill', ref: 'UA92Z8X7Y6', debitAcc: 'Group M-Pesa (1010)', creditAcc: 'Loans Receivable (1200)', amount: 3200 },
+            { id: 'JE-1040', date: '01 Dec 2026', desc: 'Monthly Savings — Faith Mutua', channel: 'M-Pesa STK', ref: 'UA90M4N5P6', debitAcc: 'Group M-Pesa (1010)', creditAcc: 'Members Savings Liability (2010)', amount: 1000 }
+          ],
+          announcements: [
+            { id: 'ann_1', title: 'End-of-Year AGM & Dividend Review', date: '18 Dec 2026, 2:00 PM', body: 'Venue: Kasarani Social Hall. All members encouraged to clear December obligations before 15 Dec.' }
+          ]
+        },
+
+        grp_harambee: {
+          id: 'grp_harambee',
+          name: 'Harambee Alumni Welfare',
+          location: 'Nakuru & Diaspora',
+          regType: 'Registered Welfare Association',
+          paybill: '400200',
+          accountPrefix: 'HAW',
+          memberCount: 48,
+          modules: {
+            savings: false,
+            loans: false,
+            mgr: false,
+            welfare: true,
+            development: true
+          },
+          funds: [
+            { id: 'fund_welfare_h', name: 'Funeral & Medical Welfare', balance: 312000, color: '#7c3aed' },
+            { id: 'fund_dev_h', name: 'School Library Project', balance: 145000, color: '#d97706' }
+          ],
+          plans: [
+            { id: 'plan_hwel', name: 'Monthly Welfare Levy', fundId: 'fund_welfare_h', amount: 300, frequency: 'Monthly', dueDay: '1st', penalty: 50, mandatory: true, paidThisCycle: false },
+            { id: 'plan_hdev', name: 'Library Project Pledge', fundId: 'fund_dev_h', amount: 500, frequency: 'Quarterly', dueDay: '15th', penalty: 0, mandatory: false, paidThisCycle: true }
+          ],
+          memberStats: {
+            personalSavings: 0,
+            dividendsEarned: 0,
+            activeLoan: null
+          },
+          mgrCycle: null,
+          welfareEvents: [
+            {
+              id: 'we_h1',
+              title: 'Medical Assistance — Josephat Karanja',
+              type: 'Emergency Welfare',
+              targetAmount: 50000,
+              collectedAmount: 38500,
+              perMember: 1000,
+              dueDate: '10 Dec 2026',
+              myPaid: true
+            }
+          ],
+          pendingApprovals: [
+            { id: 'apr_h1', type: 'Welfare Payout', member: 'Josephat Karanja', amount: 38500, details: 'Hospital bill verified by Welfare Committee', submitted: '4h ago' }
+          ],
+          unmatchedMpesa: [
+            { id: 'mp_h1', transId: 'UA95B1C2D3', phone: '0710 992 104', senderName: 'ALICE CHEBET', refTyped: 'LIBRARY', amount: 500, time: 'Today, 9:05 AM' }
+          ],
+          journalEntries: [
+            { id: 'JE-412', date: '04 Dec 2026', desc: 'Medical Assistance — Wanjiku Kamau', channel: 'M-Pesa STK', ref: 'UA93K9L8M7', debitAcc: 'Group Bank/M-Pesa (1010)', creditAcc: 'Welfare Fund (2030)', amount: 1000 }
+          ],
+          announcements: [
+            { id: 'ann_h1', title: 'Library Handover Ceremony', date: '20 Jan 2027', body: 'Phase 1 books and shelves procurement is 80% funded.' }
+          ]
+        }
+      }
+    };
+
+    // =========================================================================
+    // 2. HELPERS & FORMATTING
+    // =========================================================================
+    function getGroup() {
+      return state.groups[state.activeGroupId];
+    }
+
+    function fmtKsh(num) {
+      const n = Number(num) || 0;
+      return 'KSh ' + n.toLocaleString('en-KE');
+    }
+
+    function showToast(message, type = 'success') {
+      const container = document.getElementById('toastContainer');
+      const colors = {
+        success: 'bg-emerald-900 text-white border-emerald-700',
+        warning: 'bg-amber-900 text-white border-amber-700',
+        info: 'bg-slate-900 text-white border-slate-700'
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-lg border text-xs sm:text-sm font-medium flex items-center justify-between gap-3 animate-in ${colors[type] || colors.info}`;
+      el.innerHTML = `<span>${message}</span><button type="button" class="opacity-75 hover:opacity-100 text-xs font-bold">✕</button>`;
+      el.querySelector('button').addEventListener('click', () => el.remove());
+      container.appendChild(el);
+      setTimeout(() => { if (el.parentNode) el.remove(); }, 4200);
+    }
+
+    function openModal(html) {
+      const backdrop = document.getElementById('modalBackdrop');
+      const container = document.getElementById('modalContainer');
+      container.innerHTML = html;
+      backdrop.classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function closeModal() {
+      document.getElementById('modalBackdrop').classList.add('hidden');
+      document.getElementById('modalContainer').innerHTML = '';
+    }
+
+    document.getElementById('modalBackdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'modalBackdrop') closeModal();
+    });
+
+    // =========================================================================
+    // 3. NAVIGATION CONFIGURATION (DYNAMIC BY ENABLED MODULES)
+    // =========================================================================
+    function getNavItems() {
+      const g = getGroup();
+      if (state.mode === 'member') {
+        const items = [
+          { id: 'home', label: 'Home', icon: 'home' },
+          { id: 'contributions', label: 'Contributions', icon: 'wallet' }
+        ];
+        if (g.modules.loans) items.push({ id: 'loans', label: 'Table Banking', icon: 'landmark' });
+        if (g.modules.mgr) items.push({ id: 'mgr', label: 'Merry-Go-Round', icon: 'refresh-cw' });
+        if (g.modules.welfare) items.push({ id: 'welfare', label: 'Welfare', icon: 'heart-handshake' });
+        items.push({ id: 'ledger', label: 'My Receipts', icon: 'receipt' });
+        return items;
+      } else {
+        return [
+          { id: 'admin_overview', label: 'Overview & Ledger', icon: 'bar-chart-3' },
+          { id: 'admin_config', label: 'Configure Rules', icon: 'sliders-horizontal' },
+          { id: 'admin_approvals', label: 'Approvals & M-Pesa', icon: 'check-square', badge: g.pendingApprovals.length + g.unmatchedMpesa.length }
+        ];
+      }
+    }
+
+    function ensureValidTab() {
+      const items = getNavItems();
+      if (!items.some(i => i.id === state.activeTab)) {
+        state.activeTab = items[0].id;
+      }
+    }
+
+    // =========================================================================
+    // 4. RENDER CHROME (HEADER, SIDEBAR, MOBILE NAV)
+    // =========================================================================
+    function renderChrome() {
+      const g = getGroup();
+      ensureValidTab();
+
+      // Group switcher
+      const switcher = document.getElementById('groupSwitcher');
+      switcher.innerHTML = Object.values(state.groups).map(grp =>
+        `<option value="${grp.id}" ${grp.id === state.activeGroupId ? 'selected' : ''}>${grp.name}</option>`
+      ).join('');
+
+      // Mode buttons
+      const mBtn = document.getElementById('modeMemberBtn');
+      const aBtn = document.getElementById('modeAdminBtn');
+      if (state.mode === 'member') {
+        mBtn.className = 'px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-semibold bg-white text-emerald-700 shadow-sm';
+        aBtn.className = 'px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900';
+      } else {
+        aBtn.className = 'px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-semibold bg-white text-emerald-700 shadow-sm';
+        mBtn.className = 'px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-semibold text-slate-600 hover:text-slate-900';
+      }
+
+      // Offline indicator
+      const offBtn = document.getElementById('offlineToggleBtn');
+      const offDot = document.getElementById('offlineDot');
+      const offLbl = document.getElementById('offlineLabel');
+      const offBanner = document.getElementById('offlineBanner');
+      if (state.isOffline) {
+        offBtn.className = 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border bg-amber-50 border-amber-300 text-amber-800';
+        offDot.className = 'w-2 h-2 rounded-full bg-amber-500';
+        offLbl.textContent = 'Offline';
+        offBanner.classList.remove('hidden');
+        document.getElementById('queuedCountBadge').textContent = `${state.queuedOfflineDrafts.length} queued`;
+      } else {
+        offBtn.className = 'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border bg-white border-slate-200 text-slate-700 hover:bg-slate-50';
+        offDot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+        offLbl.textContent = 'Online';
+        offBanner.classList.add('hidden');
+      }
+
+      // Sidebar user card
+      document.getElementById('sidebarUserCard').innerHTML = `
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-full bg-emerald-100 text-emerald-800 font-bold text-xs flex items-center justify-center shrink-0">WK</div>
+          <div class="min-w-0">
+            <div class="text-xs font-semibold text-slate-900 truncate">${state.currentUser.name}</div>
+            <div class="text-[11px] text-slate-500 truncate">${state.mode === 'admin' ? 'Treasurer / Admin View' : state.currentUser.memberNo + ' • ' + g.memberCount + ' members'}</div>
+          </div>
+        </div>
+        <div class="mt-2.5 pt-2 border-t border-slate-200/80 flex items-center justify-between text-[11px] text-slate-500">
+          <span>PayBill: <strong class="text-slate-700">${g.paybill}</strong></span>
+          <span>${g.location.split(',')[0]}</span>
+        </div>
+      `;
+
+      // Nav items
+      const navItems = getNavItems();
+      const desktopNav = document.getElementById('desktopNav');
+      desktopNav.innerHTML = navItems.map(item => {
+        const active = item.id === state.activeTab;
+        return `
+          <button type="button" data-nav="${item.id}" class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${active ? 'bg-emerald-50 text-emerald-700 font-semibold' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}">
+            <span class="flex items-center gap-2.5">
+              <i data-lucide="${item.icon}" class="w-4 h-4"></i>
+              <span>${item.label}</span>
+            </span>
+            ${item.badge ? `<span class="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-amber-100 text-amber-800">${item.badge}</span>` : ''}
+          </button>
+        `;
+      }).join('');
+
+      const mobileNav = document.getElementById('mobileNav');
+      mobileNav.innerHTML = navItems.slice(0, 5).map(item => {
+        const active = item.id === state.activeTab;
+        return `
+          <button type="button" data-nav="${item.id}" class="relative flex flex-col items-center justify-center px-2 py-1 rounded-lg text-[10px] font-medium ${active ? 'text-emerald-700 font-semibold' : 'text-slate-500'}">
+            <i data-lucide="${item.icon}" class="w-5 h-5 mb-0.5"></i>
+            <span class="truncate max-w-[64px]">${item.label.split(' ')[0]}</span>
+            ${item.badge ? `<span class="absolute top-0.5 right-1 w-4 h-4 text-[9px] font-bold rounded-full bg-amber-500 text-white flex items-center justify-center">${item.badge}</span>` : ''}
+          </button>
+        `;
+      }).join('');
+
+      document.querySelectorAll('[data-nav]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.activeTab = btn.getAttribute('data-nav');
+          renderAll();
+        });
+      });
+    }
+
+    // =========================================================================
+    // 5. RENDER MAIN CONTENT VIEWS
+    // =========================================================================
+    function destroyCharts() {
+      Object.values(state.charts).forEach(c => { try { c.destroy(); } catch (_) {} });
+      state.charts = {};
+    }
+
+    function renderAll() {
+      destroyCharts();
+      renderChrome();
+      const main = document.getElementById('mainContent');
+
+      switch (state.activeTab) {
+        case 'home': main.innerHTML = renderMemberHome(); bindMemberHome(); break;
+        case 'contributions': main.innerHTML = renderContributions(); bindContributions(); break;
+        case 'loans': main.innerHTML = renderLoans(); bindLoans(); break;
+        case 'mgr': main.innerHTML = renderMGR(); break;
+        case 'welfare': main.innerHTML = renderWelfare(); bindWelfare(); break;
+        case 'ledger': main.innerHTML = renderMemberReceipts(); break;
+        case 'admin_overview': main.innerHTML = renderAdminOverview(); bindAdminOverview(); break;
+        case 'admin_config': main.innerHTML = renderAdminConfig(); bindAdminConfig(); break;
+        case 'admin_approvals': main.innerHTML = renderAdminApprovals(); bindAdminApprovals(); break;
+      }
+      lucide.createIcons();
+    }
+
+    // --- MEMBER: HOME ---
+    function renderMemberHome() {
+      const g = getGroup();
+      const unpaidPlans = g.plans.filter(p => !p.paidThisCycle);
+      const totalDue = unpaidPlans.reduce((s, p) => s + p.amount, 0);
+      const totalGroupFunds = g.funds.reduce((s, f) => s + f.balance, 0);
+
+      return `
+        <div class="space-y-6 animate-in">
+          <!-- Hero Greeting -->
+          <div class="bg-gradient-to-br from-emerald-700 via-emerald-800 to-teal-900 rounded-2xl p-5 sm:p-6 text-white shadow-sm">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <div class="text-xs font-medium text-emerald-200 uppercase tracking-wider">${g.name} • ${g.regType}</div>
+                <h1 class="text-xl sm:text-2xl font-bold mt-1">Habari, ${state.currentUser.name.split(' ')[0]}</h1>
+                <p class="text-xs sm:text-sm text-emerald-100 mt-1">
+                  ${unpaidPlans.length > 0
+                    ? `You have <strong>${unpaidPlans.length}</strong> upcoming obligation${unpaidPlans.length > 1 ? 's' : ''} totaling <strong>${fmtKsh(totalDue)}</strong>.`
+                    : 'All your contributions for this cycle are settled.'}
+                </p>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                ${unpaidPlans.length > 0 ? `
+                  <button type="button" id="quickPayAllBtn" class="px-4 py-2.5 rounded-xl bg-white text-emerald-800 font-semibold text-xs sm:text-sm hover:bg-emerald-50 transition-colors shadow-sm inline-flex items-center gap-2">
+                    <i data-lucide="smartphone" class="w-4 h-4"></i>
+                    Pay ${fmtKsh(totalDue)} via M-Pesa
+                  </button>
+                ` : ''}
+              </div>
+            </div>
+          </div>
+
+          <!-- KPI Grid -->
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            ${g.modules.savings ? `
+              <div class="bg-white p-4 rounded-xl border border-slate-200">
+                <div class="text-xs text-slate-500 font-medium">My Savings</div>
+                <div class="text-lg sm:text-xl font-bold text-slate-900 mt-1">${fmtKsh(g.memberStats.personalSavings)}</div>
+                <div class="text-[11px] text-emerald-600 font-medium mt-1">+${fmtKsh(g.memberStats.dividendsEarned)} dividends</div>
+              </div>
+            ` : `
+              <div class="bg-white p-4 rounded-xl border border-slate-200">
+                <div class="text-xs text-slate-500 font-medium">Group Total Funds</div>
+                <div class="text-lg sm:text-xl font-bold text-slate-900 mt-1">${fmtKsh(totalGroupFunds)}</div>
+                <div class="text-[11px] text-slate-500 mt-1">${g.funds.length} active funds</div>
+              </div>
+            `}
+
+            <div class="bg-white p-4 rounded-xl border border-slate-200">
+              <div class="text-xs text-slate-500 font-medium">Due This Cycle</div>
+              <div class="text-lg sm:text-xl font-bold ${totalDue > 0 ? 'text-amber-600' : 'text-emerald-600'} mt-1">${fmtKsh(totalDue)}</div>
+              <div class="text-[11px] text-slate-500 mt-1">${unpaidPlans.length} pending item(s)</div>
+            </div>
+
+            ${g.modules.loans && g.memberStats.activeLoan ? `
+              <div class="bg-white p-4 rounded-xl border border-slate-200">
+                <div class="text-xs text-slate-500 font-medium">Active Loan Balance</div>
+                <div class="text-lg sm:text-xl font-bold text-slate-900 mt-1">${fmtKsh(g.memberStats.activeLoan.totalDue - g.memberStats.activeLoan.paid)}</div>
+                <div class="text-[11px] text-sky-600 font-medium mt-1">Next: ${g.memberStats.activeLoan.nextDueDate}</div>
+              </div>
+            ` : `
+              <div class="bg-white p-4 rounded-xl border border-slate-200">
+                <div class="text-xs text-slate-500 font-medium">Active Modules</div>
+                <div class="text-lg sm:text-xl font-bold text-slate-900 mt-1">${Object.values(g.modules).filter(Boolean).length}</div>
+                <div class="text-[11px] text-slate-500 mt-1">Configurable engine</div>
+              </div>
+            `}
+
+            ${g.modules.mgr && g.mgrCycle ? `
+              <div class="bg-white p-4 rounded-xl border border-slate-200">
+                <div class="text-xs text-slate-500 font-medium">Next MGR Payout</div>
+                <div class="text-lg sm:text-xl font-bold text-emerald-700 mt-1">${fmtKsh(g.mgrCycle.potAmount)}</div>
+                <div class="text-[11px] text-emerald-700 font-semibold mt-1">You (#6) • Dec 2026</div>
+              </div>
+            ` : `
+              <div class="bg-white p-4 rounded-xl border border-slate-200">
+                <div class="text-xs text-slate-500 font-medium">Welfare Events</div>
+                <div class="text-lg sm:text-xl font-bold text-violet-700 mt-1">${g.welfareEvents.length} Active</div>
+                <div class="text-[11px] text-slate-500 mt-1">Mutual group support</div>
+              </div>
+            `}
+          </div>
+
+          <!-- Two Column: Obligations + Announcements -->
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
+              <div class="flex items-center justify-between mb-4">
+                <h2 class="font-bold text-slate-900 text-base">My Contribution Obligations</h2>
+                <button type="button" id="goContribsBtn" class="text-xs font-semibold text-emerald-700 hover:underline">View all plans</button>
+              </div>
+              <div class="divide-y divide-slate-100">
+                ${g.plans.map(p => `
+                  <div class="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div class="flex items-center gap-2">
+                        <span class="font-semibold text-sm text-slate-900">${p.name}</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold ${p.paidThisCycle ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">
+                          ${p.paidThisCycle ? 'Paid' : 'Due ' + p.dueDay}
+                        </span>
+                      </div>
+                      <div class="text-xs text-slate-500 mt-0.5">${p.frequency} • ${p.mandatory ? 'Mandatory' : 'Voluntary'} • Late penalty: ${fmtKsh(p.penalty)}</div>
+                    </div>
+                    <div class="flex items-center justify-between sm:justify-end gap-3">
+                      <span class="font-bold text-sm text-slate-900">${fmtKsh(p.amount)}</span>
+                      ${p.paidThisCycle
+                        ? `<span class="text-xs text-emerald-600 font-medium inline-flex items-center gap-1"><i data-lucide="check-circle-2" class="w-4 h-4"></i> Settled</span>`
+                        : `<button type="button" data-pay-plan="${p.id}" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition-colors">Pay M-Pesa</button>`
+                      }
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="space-y-4">
+              <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
+                <h2 class="font-bold text-slate-900 text-base mb-3">Group Announcements</h2>
+                ${g.announcements.map(a => `
+                  <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/70">
+                    <div class="text-xs font-bold text-slate-900">${a.title}</div>
+                    <div class="text-[11px] text-emerald-700 font-medium mt-0.5">${a.date}</div>
+                    <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">${a.body}</p>
+                  </div>
+                `).join('')}
+              </div>
+
+              <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
+                <h2 class="font-bold text-slate-900 text-base mb-3">Group Funds Snapshot</h2>
+                <div class="space-y-2.5">
+                  ${g.funds.map(f => `
+                    <div class="flex items-center justify-between text-xs">
+                      <span class="flex items-center gap-2 text-slate-700 font-medium">
+                        <span class="w-2.5 h-2.5 rounded-full" style="background:${f.color}"></span>
+                        ${f.name}
+                      </span>
+                      <span class="font-bold text-slate-900">${fmtKsh(f.balance)}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function bindMemberHome() {
+      const goBtn = document.getElementById('goContribsBtn');
+      if (goBtn) goBtn.addEventListener('click', () => { state.activeTab = 'contributions'; renderAll(); });
+
+      const payAll = document.getElementById('quickPayAllBtn');
+      if (payAll) {
+        payAll.addEventListener('click', () => {
+          const unpaid = getGroup().plans.filter(p => !p.paidThisCycle);
+          if (unpaid.length) openMpesaModal(unpaid.map(p => p.id), unpaid.reduce((s, p) => s + p.amount, 0), 'Combined Cycle Obligations');
+        });
+      }
+
+      document.querySelectorAll('[data-pay-plan]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const plan = getGroup().plans.find(p => p.id === btn.getAttribute('data-pay-plan'));
+          if (plan) openMpesaModal([plan.id], plan.amount, plan.name);
+        });
+      });
+    }
+
+    // --- MEMBER: CONTRIBUTIONS ---
+    function renderContributions() {
+      const g = getGroup();
+      return `
+        <div class="space-y-5 animate-in">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h1 class="text-xl font-bold text-slate-900">Contribution Plans &amp; Savings</h1>
+              <p class="text-xs text-slate-500 mt-0.5">Configurable schemes active for ${g.name}</p>
+            </div>
+            <button type="button" id="voluntaryTopupBtn" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 inline-flex items-center gap-1.5 self-start">
+              <i data-lucide="plus" class="w-4 h-4"></i> Voluntary Contribution
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            ${g.plans.map(p => {
+              const fund = g.funds.find(f => f.id === p.fundId);
+              return `
+                <div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between">
+                  <div>
+                    <div class="flex items-start justify-between gap-2">
+                      <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700">${p.frequency}</span>
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold ${p.paidThisCycle ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">
+                        ${p.paidThisCycle ? 'Settled' : 'Pending'}
+                      </span>
+                    </div>
+                    <h3 class="font-bold text-slate-900 text-base mt-3">${p.name}</h3>
+                    <div class="text-2xl font-extrabold text-emerald-700 mt-1">${fmtKsh(p.amount)}</div>
+                    <div class="mt-3 space-y-1 text-xs text-slate-500">
+                      <div>Destination: <strong class="text-slate-700">${fund ? fund.name : 'General Fund'}</strong></div>
+                      <div>Due day: <strong class="text-slate-700">${p.dueDay} of cycle</strong></div>
+                      <div>Late penalty: <strong class="text-slate-700">${fmtKsh(p.penalty)}</strong></div>
+                    </div>
+                  </div>
+                  <div class="mt-4 pt-3 border-t border-slate-100">
+                    ${p.paidThisCycle
+                      ? `<button type="button" disabled class="w-full py-2 rounded-xl bg-slate-100 text-slate-500 text-xs font-semibold cursor-not-allowed">Paid for Current Cycle</button>`
+                      : `<button type="button" data-pay-plan="${p.id}" class="w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Pay via M-Pesa</button>`
+                    }
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function bindContributions() {
+      document.querySelectorAll('[data-pay-plan]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const plan = getGroup().plans.find(p => p.id === btn.getAttribute('data-pay-plan'));
+          if (plan) openMpesaModal([plan.id], plan.amount, plan.name);
+        });
+      });
+
+      document.getElementById('voluntaryTopupBtn').addEventListener('click', () => {
+        const g = getGroup();
+        openModal(`
+          <div class="p-5 sm:p-6">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="font-bold text-lg text-slate-900">Voluntary Contribution</h3>
+              <button type="button" onclick="closeModal()" class="text-slate-400 hover:text-slate-600">✕</button>
+            </div>
+            <form id="voluntaryForm" class="space-y-4">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Target Fund</label>
+                <select id="volFund" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                  ${g.funds.map(f => `<option value="${f.id}">${f.name} (${fmtKsh(f.balance)})</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Amount (KSh)</label>
+                <input id="volAmount" type="number" min="50" step="50" value="500" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              </div>
+              <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700">Continue to M-Pesa</button>
+            </form>
+          </div>
+        `);
+        document.getElementById('voluntaryForm').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const amt = Number(document.getElementById('volAmount').value) || 0;
+          const fundId = document.getElementById('volFund').value;
+          const fund = g.funds.find(f => f.id === fundId);
+          closeModal();
+          openMpesaModal([], amt, `Voluntary Deposit (${fund.name})`, fundId);
+        });
+      });
+    }
+
+    // --- MEMBER: TABLE BANKING (LOANS) ---
+    function renderLoans() {
+      const g = getGroup();
+      const loan = g.memberStats.activeLoan;
+      const pct = loan ? Math.round((loan.paid / loan.totalDue) * 100) : 0;
+      const maxEligible = Math.max(5000, g.memberStats.personalSavings * 3);
+
+      return `
+        <div class="space-y-5 animate-in">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h1 class="text-xl font-bold text-slate-900">Table Banking &amp; Loans</h1>
+              <p class="text-xs text-slate-500 mt-0.5">Eligible limit (3× savings): <strong class="text-slate-800">${fmtKsh(maxEligible)}</strong></p>
+            </div>
+            <button type="button" id="applyLoanBtn" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 inline-flex items-center gap-1.5 self-start">
+              <i data-lucide="plus-circle" class="w-4 h-4"></i> Apply for Loan
+            </button>
+          </div>
+
+          ${loan ? `
+            <div class="bg-white rounded-2xl border border-slate-200 p-5">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-50 text-sky-700">Active Loan • ${loan.id}</span>
+                  <h2 class="font-bold text-slate-900 text-lg mt-1.5">Outstanding: ${fmtKsh(loan.totalDue - loan.paid)}</h2>
+                  <p class="text-xs text-slate-500">Principal ${fmtKsh(loan.principal)} • ${loan.interestRate}% ${loan.method}</p>
+                </div>
+                <button type="button" id="repayLoanBtn" class="px-4 py-2.5 rounded-xl bg-sky-600 text-white text-xs font-semibold hover:bg-sky-700 self-start">
+                  Pay Installment (${fmtKsh(loan.nextInstallment)})
+                </button>
+              </div>
+              <div class="mt-4">
+                <div class="flex justify-between text-xs mb-1.5">
+                  <span class="text-slate-600">Repaid: <strong>${fmtKsh(loan.paid)}</strong> of ${fmtKsh(loan.totalDue)}</span>
+                  <span class="font-bold text-sky-700">${pct}%</span>
+                </div>
+                <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                  <div class="h-full bg-sky-600 rounded-full transition-all" style="width:${pct}%"></div>
+                </div>
+                <div class="mt-2 text-[11px] text-slate-500">Allocation order: Penalties → Fees → Accrued Interest → Principal</div>
+              </div>
+            </div>
+          ` : `
+            <div class="bg-white rounded-2xl border border-slate-200 p-6 text-center text-sm text-slate-500">No active loans. Use "Apply for Loan" to submit a request.</div>
+          `}
+        </div>
+      `;
+    }
+
+    function bindLoans() {
+      const g = getGroup();
+      const repayBtn = document.getElementById('repayLoanBtn');
+      if (repayBtn && g.memberStats.activeLoan) {
+        repayBtn.addEventListener('click', () => {
+          const loan = g.memberStats.activeLoan;
+          const remaining = loan.totalDue - loan.paid;
+          const amt = Math.min(loan.nextInstallment, remaining);
+          if (amt <= 0) { showToast('Loan is already fully settled!'); return; }
+          openMpesaModal([], amt, `Loan Repayment (${loan.id})`, 'fund_loans', 'loan_repay');
+        });
+      }
+
+      document.getElementById('applyLoanBtn').addEventListener('click', () => {
+        const maxEligible = Math.max(5000, g.memberStats.personalSavings * 3);
+        openModal(`
+          <div class="p-5 sm:p-6">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="font-bold text-lg text-slate-900">New Loan Application</h3>
+              <button type="button" onclick="closeModal()" class="text-slate-400 hover:text-slate-600">✕</button>
+            </div>
+            <form id="loanAppForm" class="space-y-4">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Loan Amount (Max ${fmtKsh(maxEligible)})</label>
+                <input id="loanAmtInput" type="number" min="1000" max="${maxEligible}" value="10000" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Repayment Period</label>
+                  <select id="loanMonthsInput" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                    <option value="3">3 Months</option>
+                    <option value="6" selected>6 Months</option>
+                    <option value="12">12 Months</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Interest Method</label>
+                  <select id="loanMethodInput" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                    <option value="Reducing Balance">10% Reducing</option>
+                    <option value="Flat Rate">10% Flat</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Guarantor</label>
+                <select id="loanGuarantorInput" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                  <option value="Peter Mwangi">Peter Mwangi (Available limit: KSh 32,000)</option>
+                  <option value="Faith Mutua">Faith Mutua (Available limit: KSh 28,500)</option>
+                </select>
+              </div>
+              <div id="loanPreviewBox" class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700"></div>
+              <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700">Submit to Loan Committee</button>
+            </form>
+          </div>
+        `);
+
+        function updatePreview() {
+          const p = Number(document.getElementById('loanAmtInput').value) || 0;
+          const m = Number(document.getElementById('loanMonthsInput').value) || 6;
+          const method = document.getElementById('loanMethodInput').value;
+          const totalInt = method === 'Flat Rate' ? Math.ceil(p * 0.10) : Math.ceil(p * 0.10 * 0.58);
+          const total = p + totalInt;
+          document.getElementById('loanPreviewBox').innerHTML = `Estimated Total Repayable: <strong>${fmtKsh(total)}</strong> (~${fmtKsh(Math.ceil(total / m))}/month)`;
+        }
+        updatePreview();
+        ['loanAmtInput', 'loanMonthsInput', 'loanMethodInput'].forEach(id => document.getElementById(id).addEventListener('input', updatePreview));
+
+        document.getElementById('loanAppForm').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const amt = Number(document.getElementById('loanAmtInput').value) || 0;
+          const months = document.getElementById('loanMonthsInput').value;
+          const method = document.getElementById('loanMethodInput').value;
+          const guarantor = document.getElementById('loanGuarantorInput').value;
+          g.pendingApprovals.unshift({
+            id: 'apr_' + Date.now(),
+            type: 'Loan Application',
+            member: state.currentUser.name,
+            amount: amt,
+            details: `${months} months @ ${method} • Guarantor: ${guarantor}`,
+            submitted: 'Just now'
+          });
+          closeModal();
+          showToast('Loan application sent to Admin Approvals queue.');
+          renderChrome();
+        });
+      });
+    }
+
+    // --- MEMBER: MERRY-GO-ROUND ---
+    function renderMGR() {
+      const g = getGroup();
+      const c = g.mgrCycle;
+      return `
+        <div class="space-y-5 animate-in">
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-50 text-emerald-700">${c.cycleName}</span>
+              <h1 class="text-xl font-bold text-slate-900 mt-1">Merry-Go-Round Rotation</h1>
+              <p class="text-xs text-slate-500 mt-0.5">${c.frequency} • ${fmtKsh(c.contributionPerMember)}/member • Missed rule: ${c.missedRule}</p>
+            </div>
+            <div class="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-2.5 text-right">
+              <div class="text-[11px] text-emerald-700 font-medium">Monthly Pot</div>
+              <div class="text-xl font-extrabold text-emerald-800">${fmtKsh(c.potAmount)}</div>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <div class="px-5 py-3.5 border-b border-slate-200 font-bold text-sm text-slate-900">Recipient Order &amp; Payout Status</div>
+            <div class="divide-y divide-slate-100">
+              ${c.recipients.map(r => `
+                <div class="px-5 py-3 flex items-center justify-between gap-3 ${r.status === 'Next' ? 'bg-emerald-50/60' : ''}">
+                  <div class="flex items-center gap-3">
+                    <span class="w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center ${r.status === 'Paid' ? 'bg-emerald-600 text-white' : r.status === 'Next' ? 'bg-amber-500 text-white' : 'bg-slate-100 text-slate-600'}">${r.order}</span>
+                    <div>
+                      <div class="text-sm font-semibold text-slate-900">${r.name}</div>
+                      <div class="text-xs text-slate-500">${r.date}</div>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-3">
+                    <span class="text-xs font-bold text-slate-800">${fmtKsh(r.amount)}</span>
+                    <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${r.status === 'Paid' ? 'bg-emerald-100 text-emerald-800' : r.status === 'Next' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}">${r.status}</span>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // --- MEMBER: WELFARE ---
+    function renderWelfare() {
+      const g = getGroup();
+      const wFund = g.funds.find(f => f.name.toLowerCase().includes('welfare'));
+      return `
+        <div class="space-y-5 animate-in">
+          <div class="bg-violet-50 border border-violet-200 rounded-2xl p-4 text-xs text-violet-900 flex items-start gap-2.5">
+            <i data-lucide="shield-check" class="w-4 h-4 text-violet-700 shrink-0 mt-0.5"></i>
+            <span><strong>Mutual Group Benefit:</strong> Welfare assistance is governed by the group's approved constitution and available fund balance—not an insurance policy.</span>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 flex items-center justify-between">
+            <div>
+              <div class="text-xs text-slate-500 font-medium">${wFund ? wFund.name : 'Welfare Fund'} Balance</div>
+              <div class="text-2xl font-extrabold text-slate-900 mt-1">${fmtKsh(wFund ? wFund.balance : 0)}</div>
+            </div>
+            <span class="px-3 py-1 rounded-full text-xs font-semibold bg-violet-100 text-violet-800">Active Fund</span>
+          </div>
+
+          <div class="space-y-4">
+            ${g.welfareEvents.map(ev => {
+              const pct = Math.min(100, Math.round((ev.collectedAmount / ev.targetAmount) * 100));
+              return `
+                <div class="bg-white rounded-2xl border border-slate-200 p-5">
+                  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-violet-50 text-violet-700">${ev.type}</span>
+                      <h2 class="font-bold text-slate-900 text-base mt-1.5">${ev.title}</h2>
+                      <p class="text-xs text-slate-500 mt-0.5">Expected per member: ${fmtKsh(ev.perMember)} • Due: ${ev.dueDate}</p>
+                    </div>
+                    ${ev.myPaid
+                      ? `<span class="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-semibold inline-flex items-center gap-1 self-start"><i data-lucide="check" class="w-4 h-4"></i> Contributed</span>`
+                      : `<button type="button" data-pay-welfare="${ev.id}" class="px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold hover:bg-violet-700 self-start">Contribute ${fmtKsh(ev.perMember)}</button>`
+                    }
+                  </div>
+                  <div class="mt-4">
+                    <div class="flex justify-between text-xs mb-1">
+                      <span class="text-slate-600">Collected: <strong>${fmtKsh(ev.collectedAmount)}</strong> of ${fmtKsh(ev.targetAmount)}</span>
+                      <span class="font-bold text-violet-700">${pct}%</span>
+                    </div>
+                    <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                      <div class="h-full bg-violet-600 rounded-full" style="width:${pct}%"></div>
+                    </div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function bindWelfare() {
+      document.querySelectorAll('[data-pay-welfare]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const ev = getGroup().welfareEvents.find(e => e.id === btn.getAttribute('data-pay-welfare'));
+          const wFund = getGroup().funds.find(f => f.name.toLowerCase().includes('welfare'));
+          if (ev) openMpesaModal([], ev.perMember, ev.title, wFund ? wFund.id : null, 'welfare_event', ev.id);
+        });
+      });
+    }
+
+    // --- MEMBER: RECEIPTS & LEDGER ---
+    function renderMemberReceipts() {
+      const g = getGroup();
+      return `
+        <div class="space-y-5 animate-in">
+          <div>
+            <h1 class="text-xl font-bold text-slate-900">Receipts &amp; Ledger History</h1>
+            <p class="text-xs text-slate-500 mt-0.5">Immutable double-entry posted transactions for ${g.name}</p>
+          </div>
+          ${state.queuedOfflineDrafts.length > 0 ? `
+            <div class="bg-amber-50 border border-amber-200 rounded-2xl p-4">
+              <h3 class="text-xs font-bold text-amber-900 uppercase tracking-wider mb-2">Queued Offline Drafts (Pending Sync)</h3>
+              <div class="space-y-2">
+                ${state.queuedOfflineDrafts.map(d => `
+                  <div class="flex items-center justify-between text-xs bg-white p-2.5 rounded-lg border border-amber-200">
+                    <span>${d.desc}</span>
+                    <span class="font-bold text-amber-800">${fmtKsh(d.amount)} • Pending</span>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+          <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+                <tr>
+                  <th class="px-4 py-3 font-semibold">Entry #</th>
+                  <th class="px-4 py-3 font-semibold">Date</th>
+                  <th class="px-4 py-3 font-semibold">Description</th>
+                  <th class="px-4 py-3 font-semibold">Channel / Ref</th>
+                  <th class="px-4 py-3 font-semibold text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${g.journalEntries.map(j => `
+                  <tr class="hover:bg-slate-50">
+                    <td class="px-4 py-3 font-mono font-semibold text-slate-700">${j.id}</td>
+                    <td class="px-4 py-3 text-slate-500">${j.date}</td>
+                    <td class="px-4 py-3 font-medium text-slate-900">${j.desc}</td>
+                    <td class="px-4 py-3 text-slate-500">${j.channel} • <span class="font-mono">${j.ref}</span></td>
+                    <td class="px-4 py-3 text-right font-bold text-emerald-700">${fmtKsh(j.amount)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    // --- ADMIN: OVERVIEW & DOUBLE-ENTRY LEDGER ---
+    function renderAdminOverview() {
+      const g = getGroup();
+      const total = g.funds.reduce((s, f) => s + f.balance, 0);
+      return `
+        <div class="space-y-5 animate-in">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h1 class="text-xl font-bold text-slate-900">Treasurer Overview &amp; Double-Entry Ledger</h1>
+              <p class="text-xs text-slate-500 mt-0.5">Total Group Funds: <strong class="text-slate-900">${fmtKsh(total)}</strong> across ${g.funds.length} ring-fenced funds</p>
+            </div>
+            <button type="button" id="recordCashBtn" class="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 inline-flex items-center gap-1.5 self-start">
+              <i data-lucide="banknote" class="w-4 h-4"></i> Record Cash Receipt
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div class="bg-white rounded-2xl border border-slate-200 p-5">
+              <h2 class="font-bold text-sm text-slate-900 mb-3">Fund Balances</h2>
+              <div class="relative h-56">
+                <canvas id="fundsChart"></canvas>
+              </div>
+            </div>
+
+            <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 overflow-x-auto">
+              <div class="flex items-center justify-between mb-3">
+                <h2 class="font-bold text-sm text-slate-900">Posted Double-Entry Journal</h2>
+                <span class="text-[11px] text-slate-500">Every entry balances Dr = Cr</span>
+              </div>
+              <table class="w-full text-left text-xs">
+                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th class="px-3 py-2.5 font-semibold">Entry</th>
+                    <th class="px-3 py-2.5 font-semibold">Description</th>
+                    <th class="px-3 py-2.5 font-semibold">Debit Account</th>
+                    <th class="px-3 py-2.5 font-semibold">Credit Account</th>
+                    <th class="px-3 py-2.5 font-semibold text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${g.journalEntries.map(j => `
+                    <tr>
+                      <td class="px-3 py-2.5 font-mono text-slate-600">${j.id}</td>
+                      <td class="px-3 py-2.5 font-medium text-slate-900">${j.desc}</td>
+                      <td class="px-3 py-2.5 text-emerald-700">${j.debitAcc}</td>
+                      <td class="px-3 py-2.5 text-sky-700">${j.creditAcc}</td>
+                      <td class="px-3 py-2.5 text-right font-bold text-slate-900">${fmtKsh(j.amount)}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function bindAdminOverview() {
+      const g = getGroup();
+      const ctx = document.getElementById('fundsChart');
+      if (ctx) {
+        state.charts.funds = new Chart(ctx, {
+          type: 'doughnut',
+          data: {
+            labels: g.funds.map(f => f.name),
+            datasets: [{
+              data: g.funds.map(f => f.balance),
+              backgroundColor: g.funds.map(f => f.color),
+              borderWidth: 2,
+              borderColor: '#ffffff'
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 11 } } } }
+          }
+        });
+      }
+
+      document.getElementById('recordCashBtn').addEventListener('click', () => {
+        openModal(`
+          <div class="p-5 sm:p-6">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="font-bold text-lg text-slate-900">Record Cash Receipt</h3>
+              <button type="button" onclick="closeModal()" class="text-slate-400 hover:text-slate-600">✕</button>
+            </div>
+            <form id="cashForm" class="space-y-4">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Member Name</label>
+                <input id="cashMember" type="text" value="Peter Mwangi" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Destination Fund</label>
+                <select id="cashFund" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                  ${g.funds.map(f => `<option value="${f.id}">${f.name}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Amount (KSh)</label>
+                <input id="cashAmt" type="number" min="50" value="1000" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              </div>
+              <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800">
+                ${state.isOffline ? 'Queue Offline Draft' : 'Post to Ledger'}
+              </button>
+            </form>
+          </div>
+        `);
+        document.getElementById('cashForm').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const member = document.getElementById('cashMember').value.trim();
+          const fundId = document.getElementById('cashFund').value;
+          const amt = Number(document.getElementById('cashAmt').value) || 0;
+          const fund = g.funds.find(f => f.id === fundId);
+
+          if (state.isOffline) {
+            state.queuedOfflineDrafts.push({ desc: `Cash Receipt — ${member} (${fund.name})`, amount: amt });
+            closeModal();
+            showToast('Saved locally as offline draft. Will sync when online.', 'warning');
+            renderAll();
+            return;
+          }
+
+          fund.balance += amt;
+          g.journalEntries.unshift({
+            id: 'JE-' + (1043 + g.journalEntries.length),
+            date: '06 Dec 2026',
+            desc: `Cash Receipt — ${member}`,
+            channel: 'Cash',
+            ref: 'CASH-' + Math.floor(1000 + Math.random() * 9000),
+            debitAcc: 'Cash in Hand (1005)',
+            creditAcc: `${fund.name} (2010)`,
+            amount: amt
+          });
+          closeModal();
+          showToast(`Posted ${fmtKsh(amt)} cash receipt to ${fund.name}.`);
+          renderAll();
+        });
+      });
+    }
+
+    // --- ADMIN: CONFIGURABLE RULES & MODULES ---
+    function renderAdminConfig() {
+      const g = getGroup();
+      const moduleDefs = [
+        { key: 'savings', title: 'Savings Accounts', desc: 'Individual & collective savings balances with optional lock dates.' },
+        { key: 'loans', title: 'Table Banking (Loans)', desc: 'Loan applications, guarantors, flat/reducing interest & repayments.' },
+        { key: 'mgr', title: 'Merry-Go-Round', desc: 'Rotational contribution schedules and recipient payout order.' },
+        { key: 'welfare', title: 'Funeral & Welfare', desc: 'Monthly welfare pools and death-triggered contribution events.' }
+      ];
+
+      return `
+        <div class="space-y-6 animate-in">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h1 class="text-xl font-bold text-slate-900">Configurable Group Engine</h1>
+              <p class="text-xs text-slate-500 mt-0.5">Enable or disable modules and add contribution schemes without code changes.</p>
+            </div>
+            <button type="button" id="addPlanBtn" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 inline-flex items-center gap-1.5 self-start">
+              <i data-lucide="plus" class="w-4 h-4"></i> New Contribution Plan
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            ${moduleDefs.map(m => {
+              const enabled = !!g.modules[m.key];
+              return `
+                <div class="bg-white rounded-2xl border border-slate-200 p-4 flex items-start justify-between gap-4">
+                  <div>
+                    <h3 class="font-bold text-sm text-slate-900">${m.title}</h3>
+                    <p class="text-xs text-slate-500 mt-1">${m.desc}</p>
+                  </div>
+                  <button type="button" data-toggle-mod="${m.key}" class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${enabled ? 'bg-emerald-600' : 'bg-slate-200'}" role="switch" aria-checked="${enabled}">
+                    <span class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${enabled ? 'translate-x-5' : 'translate-x-0'}"></span>
+                  </button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 p-5">
+            <h2 class="font-bold text-sm text-slate-900 mb-3">Active Contribution Plans (${g.plans.length})</h2>
+            <div class="divide-y divide-slate-100">
+              ${g.plans.map(p => `
+                <div class="py-2.5 flex items-center justify-between text-xs">
+                  <div>
+                    <span class="font-semibold text-slate-900">${p.name}</span>
+                    <span class="text-slate-500 ml-2">${p.frequency} • Due ${p.dueDay} • Penalty ${fmtKsh(p.penalty)}</span>
+                  </div>
+                  <span class="font-bold text-emerald-700">${fmtKsh(p.amount)}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function bindAdminConfig() {
+      const g = getGroup();
+      document.querySelectorAll('[data-toggle-mod]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const key = btn.getAttribute('data-toggle-mod');
+          g.modules[key] = !g.modules[key];
+          showToast(`${key.toUpperCase()} module ${g.modules[key] ? 'enabled' : 'disabled'} for ${g.name}.`);
+          renderAll();
+        });
+      });
+
+      document.getElementById('addPlanBtn').addEventListener('click', () => {
+        openModal(`
+          <div class="p-5 sm:p-6">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="font-bold text-lg text-slate-900">Create Contribution Plan</h3>
+              <button type="button" onclick="closeModal()" class="text-slate-400 hover:text-slate-600">✕</button>
+            </div>
+            <form id="newPlanForm" class="space-y-4">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Plan Name</label>
+                <input id="npName" type="text" placeholder="e.g. Plot Purchase Deposit" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Amount (KSh)</label>
+                  <input id="npAmt" type="number" min="50" value="500" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Frequency</label>
+                  <select id="npFreq" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                    <option>Weekly</option>
+                    <option selected>Monthly</option>
+                    <option>Quarterly</option>
+                    <option>One-time</option>
+                  </select>
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Target Fund</label>
+                  <select id="npFund" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                    ${g.funds.map(f => `<option value="${f.id}">${f.name}</option>`).join('')}
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Late Penalty (KSh)</label>
+                  <input id="npPen" type="number" min="0" value="50" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                </div>
+              </div>
+              <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700">Save Plan &amp; Generate Obligations</button>
+            </form>
+          </div>
+        `);
+        document.getElementById('newPlanForm').addEventListener('submit', (e) => {
+          e.preventDefault();
+          g.plans.push({
+            id: 'plan_' + Date.now(),
+            name: document.getElementById('npName').value.trim(),
+            fundId: document.getElementById('npFund').value,
+            amount: Number(document.getElementById('npAmt').value) || 0,
+            frequency: document.getElementById('npFreq').value,
+            dueDay: '10th',
+            penalty: Number(document.getElementById('npPen').value) || 0,
+            mandatory: true,
+            paidThisCycle: false
+          });
+          closeModal();
+          showToast('New contribution plan added! Visible in Member App.');
+          renderAll();
+        });
+      });
+    }
+
+    // --- ADMIN: APPROVALS & M-PESA SUSPENSE QUEUE ---
+    function renderAdminApprovals() {
+      const g = getGroup();
+      return `
+        <div class="space-y-6 animate-in">
+          <div>
+            <h1 class="text-xl font-bold text-slate-900">Maker-Checker Approvals &amp; M-Pesa Reconciliation</h1>
+            <p class="text-xs text-slate-500 mt-0.5">Authorize disbursements and match orphan PayBill receipts to member obligations.</p>
+          </div>
+
+          <!-- Pending Approvals -->
+          <div class="bg-white rounded-2xl border border-slate-200 p-5">
+            <h2 class="font-bold text-sm text-slate-900 mb-3">Pending Approvals (${g.pendingApprovals.length})</h2>
+            ${g.pendingApprovals.length === 0
+              ? `<p class="text-xs text-slate-500">All approval requests have been processed.</p>`
+              : `<div class="divide-y divide-slate-100">
+                  ${g.pendingApprovals.map(a => `
+                    <div class="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <div class="flex items-center gap-2">
+                          <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-sky-50 text-sky-700">${a.type}</span>
+                          <span class="font-semibold text-sm text-slate-900">${a.member}</span>
+                          <span class="text-xs text-slate-400">• ${a.submitted}</span>
+                        </div>
+                        <div class="text-xs text-slate-600 mt-1">${a.details}</div>
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <span class="font-bold text-sm text-slate-900 mr-2">${fmtKsh(a.amount)}</span>
+                        <button type="button" data-reject-apr="${a.id}" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50">Reject</button>
+                        <button type="button" data-approve-apr="${a.id}" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Approve</button>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>`
+            }
+          </div>
+
+          <!-- Unmatched M-Pesa Suspense Queue -->
+          <div class="bg-white rounded-2xl border border-slate-200 p-5">
+            <h2 class="font-bold text-sm text-slate-900 mb-1">Unmatched M-Pesa Receipts (${g.unmatchedMpesa.length})</h2>
+            <p class="text-xs text-slate-500 mb-3">PayBill/Till payments with unrecognized phone numbers or typo account references.</p>
+            ${g.unmatchedMpesa.length === 0
+              ? `<p class="text-xs text-slate-500">All M-Pesa callbacks are reconciled.</p>`
+              : `<div class="divide-y divide-slate-100">
+                  ${g.unmatchedMpesa.map(m => `
+                    <div class="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <div class="flex items-center gap-2">
+                          <span class="font-mono text-xs font-bold text-emerald-700">${m.transId}</span>
+                          <span class="font-semibold text-sm text-slate-900">${m.senderName}</span>
+                          <span class="text-xs text-slate-500">(${m.phone})</span>
+                        </div>
+                        <div class="text-xs text-slate-500 mt-0.5">Typed Ref: <span class="font-mono bg-slate-100 px-1.5 py-0.5 rounded">${m.refTyped}</span> • ${m.time}</div>
+                      </div>
+                      <div class="flex items-center gap-3">
+                        <span class="font-bold text-sm text-slate-900">${fmtKsh(m.amount)}</span>
+                        <button type="button" data-match-mpesa="${m.id}" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800">Match to Member</button>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>`
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    function bindAdminApprovals() {
+      const g = getGroup();
+      document.querySelectorAll('[data-approve-apr]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-approve-apr');
+          const idx = g.pendingApprovals.findIndex(a => a.id === id);
+          if (idx === -1) return;
+          const item = g.pendingApprovals.splice(idx, 1)[0];
+          g.journalEntries.unshift({
+            id: 'JE-' + (1043 + g.journalEntries.length),
+            date: '06 Dec 2026',
+            desc: `${item.type} Approved — ${item.member}`,
+            channel: 'Internal',
+            ref: item.id.toUpperCase(),
+            debitAcc: `${item.type} Control`,
+            creditAcc: 'Group M-Pesa (1010)',
+            amount: item.amount
+          });
+          showToast(`Approved ${item.type} (${fmtKsh(item.amount)}) for ${item.member}.`);
+          renderAll();
+        });
+      });
+
+      document.querySelectorAll('[data-reject-apr]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-reject-apr');
+          g.pendingApprovals = g.pendingApprovals.filter(a => a.id !== id);
+          showToast('Request rejected and archived in audit log.', 'info');
+          renderAll();
+        });
+      });
+
+      document.querySelectorAll('[data-match-mpesa]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-match-mpesa');
+          const idx = g.unmatchedMpesa.findIndex(m => m.id === id);
+          if (idx === -1) return;
+          const rec = g.unmatchedMpesa.splice(idx, 1)[0];
+          g.funds[0].balance += rec.amount;
+          g.journalEntries.unshift({
+            id: 'JE-' + (1043 + g.journalEntries.length),
+            date: '06 Dec 2026',
+            desc: `Reconciled PayBill — ${rec.senderName}`,
+            channel: 'PayBill',
+            ref: rec.transId,
+            debitAcc: 'Group M-Pesa (1010)',
+            creditAcc: `${g.funds[0].name} (2010)`,
+            amount: rec.amount
+          });
+          showToast(`Matched ${rec.transId} (${fmtKsh(rec.amount)}) to ${g.funds[0].name}.`);
+          renderAll();
+        });
+      });
+    }
+
+    // =========================================================================
+    // 6. M-PESA STK PUSH SIMULATION MODAL
+    // =========================================================================
+    function openMpesaModal(planIds, amount, title, overrideFundId = null, actionType = 'plan', welfareEventId = null) {
+      if (state.isOffline) {
+        showToast('M-Pesa STK Push requires an internet connection.', 'warning');
+        return;
+      }
+      const g = getGroup();
+      openModal(`
+        <div class="p-5 sm:p-6">
+          <div class="flex items-center justify-between mb-4">
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold tracking-wide">M-PESA</span>
+              <h3 class="font-bold text-base text-slate-900">STK Push Checkout</h3>
+            </div>
+            <button type="button" onclick="closeModal()" class="text-slate-400 hover:text-slate-600">✕</button>
+          </div>
+          <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 mb-4">
+            <div class="text-xs text-slate-500">Paying for</div>
+            <div class="font-semibold text-sm text-slate-900 mt-0.5">${title}</div>
+            <div class="text-xl font-extrabold text-emerald-700 mt-1">${fmtKsh(amount)}</div>
+            <div class="text-[11px] text-slate-500 mt-1">PayBill ${g.paybill} • Account ${g.accountPrefix}-${state.currentUser.memberNo}</div>
+          </div>
+          <form id="mpesaForm" class="space-y-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Safaricom M-Pesa Phone Number</label>
+              <input id="mpesaPhone" type="tel" value="${state.currentUser.phone}" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono" />
+            </div>
+            <button id="mpesaSubmitBtn" type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700">
+              Send STK Prompt to Phone
+            </button>
+          </form>
+        </div>
+      `);
+
+      document.getElementById('mpesaForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('mpesaSubmitBtn');
+        btn.disabled = true;
+        btn.textContent = 'Waiting for M-Pesa PIN confirmation...';
+
+        setTimeout(() => {
+          const transRef = 'UA96' + Math.random().toString(36).substring(2, 8).toUpperCase();
+          if (actionType === 'plan') {
+            planIds.forEach(pid => {
+              const p = g.plans.find(x => x.id === pid);
+              if (p && !p.paidThisCycle) {
+                p.paidThisCycle = true;
+                const fund = g.funds.find(f => f.id === p.fundId);
+                if (fund) fund.balance += p.amount;
+                if (p.id === 'plan_sav') g.memberStats.personalSavings += p.amount;
+              }
+            });
+            if (overrideFundId) {
+              const f = g.funds.find(x => x.id === overrideFundId);
+              if (f) f.balance += amount;
+            }
+          } else if (actionType === 'loan_repay' && g.memberStats.activeLoan) {
+            g.memberStats.activeLoan.paid += amount;
+            const lFund = g.funds.find(f => f.id === 'fund_loans');
+            if (lFund) lFund.balance += amount;
+          } else if (actionType === 'welfare_event' && welfareEventId) {
+            const ev = g.welfareEvents.find(x => x.id === welfareEventId);
+            if (ev) { ev.myPaid = true; ev.collectedAmount += amount; }
+            const wFund = g.funds.find(f => f.id === overrideFundId);
+            if (wFund) wFund.balance += amount;
+          }
+
+          g.journalEntries.unshift({
+            id: 'JE-' + (1043 + g.journalEntries.length),
+            date: '06 Dec 2026',
+            desc: `${title} — ${state.currentUser.name}`,
+            channel: 'M-Pesa STK',
+            ref: transRef,
+            debitAcc: 'Group M-Pesa (1010)',
+            creditAcc: 'Member Obligation Control',
+            amount: amount
+          });
+
+          closeModal();
+          showToast(`M-Pesa confirmed (${transRef})! ${fmtKsh(amount)} posted to ledger.`);
+          renderAll();
+        }, 700);
+      });
+    }
+
+    // =========================================================================
+    // 7. GLOBAL EVENT LISTENERS & INIT
+    // =========================================================================
+    document.getElementById('groupSwitcher').addEventListener('change', (e) => {
+      state.activeGroupId = e.target.value;
+      renderAll();
+    });
+
+    document.getElementById('modeMemberBtn').addEventListener('click', () => {
+      state.mode = 'member';
+      state.activeTab = 'home';
+      renderAll();
+    });
+
+    document.getElementById('modeAdminBtn').addEventListener('click', () => {
+      state.mode = 'admin';
+      state.activeTab = 'admin_overview';
+      renderAll();
+    });
+
+    document.getElementById('offlineToggleBtn').addEventListener('click', () => {
+      state.isOffline = !state.isOffline;
+      if (!state.isOffline && state.queuedOfflineDrafts.length > 0) {
+        const count = state.queuedOfflineDrafts.length;
+        state.queuedOfflineDrafts = [];
+        showToast(`Back online! Synced ${count} queued draft(s) to ledger.`);
+      }
+      renderAll();
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>

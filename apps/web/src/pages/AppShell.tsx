@@ -1,0 +1,735 @@
+﻿import { useEffect, useMemo, useState } from "react";
+import { api } from "../api";
+import type { User, Membership, Contribution, Obligation, Plan } from "../types";
+
+type Props = { user: User; memberships: Membership[]; onLogout: () => void; refreshMe: () => Promise<void> };
+
+function fmtKsh(n: number) { return "KSh " + Number(n || 0).toLocaleString("en-KE"); }
+
+export default function AppShell({ user, memberships, onLogout, refreshMe }: Props) {
+  const [groupId, setGroupId] = useState(memberships[0]?.groupId || "");
+  const [tab, setTab] = useState<"dashboard" | "contributions" | "ledger" | "members" | "reports" | "settings">("dashboard");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [dashboard, setDashboard] = useState<any>(null);
+  const [plans, setPlans] = useState<Plan[]>([]);
+  const [obligations, setObligations] = useState<Obligation[]>([]);
+  const [contributions, setContributions] = useState<Contribution[]>([]);
+  const [members, setMembers] = useState<any[]>([]);
+  const [journal, setJournal] = useState<any[]>([]);
+  const [showMineOnly, setShowMineOnly] = useState(false);
+  const [collections, setCollections] = useState<any>(null);
+  const [statement, setStatement] = useState<any>(null);
+  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [funds, setFunds] = useState<any[]>([]);
+  const [roles, setRoles] = useState<any[]>([]);
+
+  // manual contribution form
+  const [payMemberId, setPayMemberId] = useState("");
+  const [payPlanId, setPayPlanId] = useState("");
+  const [payAmount, setPayAmount] = useState<number>(0);
+  const [payChannel, setPayChannel] = useState("CASH");
+  const [payRef, setPayRef] = useState("");
+  const [payNotes, setPayNotes] = useState("");
+  const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [savingPayment, setSavingPayment] = useState(false);
+
+  // new plan form
+  const [planName, setPlanName] = useState("");
+  const [planAmount, setPlanAmount] = useState<number>(1000);
+  const [planFundId, setPlanFundId] = useState("");
+  const [planFreq, setPlanFreq] = useState("MONTHLY");
+  const [planDueDay, setPlanDueDay] = useState("5th");
+  const [planMandatory, setPlanMandatory] = useState(true);
+  const [savingPlan, setSavingPlan] = useState(false);
+
+  // add member form
+  const [newMemberName, setNewMemberName] = useState("");
+  const [newMemberPhone, setNewMemberPhone] = useState("");
+  const [newMemberRoleId, setNewMemberRoleId] = useState("");
+  const [addingMember, setAddingMember] = useState(false);
+
+  // create group form
+  const [newGroupName, setNewGroupName] = useState("");
+  const [newGroupLocation, setNewGroupLocation] = useState("");
+  const [newGroupRegType, setNewGroupRegType] = useState("");
+  const [newGroupPaybill, setNewGroupPaybill] = useState("");
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  // create fund form
+  const [newFundName, setNewFundName] = useState("");
+  const [newFundType, setNewFundType] = useState("GENERAL");
+  const [creatingFund, setCreatingFund] = useState(false);
+
+  // group settings form
+  const [settingsName, setSettingsName] = useState("");
+  const [settingsLocation, setSettingsLocation] = useState("");
+  const [settingsPaybill, setSettingsPaybill] = useState("");
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  const activeMembership = useMemo(() => memberships.find(m => m.groupId === groupId) || memberships[0], [memberships, groupId]);
+  const roleName = (activeMembership?.role?.name || "Member").toLowerCase();
+  const canManage = ["admin","treasurer","chairperson","secretary","accountant"].includes(roleName);
+
+  useEffect(() => { if (!groupId && memberships[0]) setGroupId(memberships[0].groupId); }, [memberships, groupId]);
+
+  async function loadAll() {
+    if (!groupId) return;
+    setLoading(true); setError(null);
+    try {
+      const [d, p, o, c, m, j, f, r, col, st, al] = await Promise.all([
+        api<any>(`/api/groups/${groupId}/dashboard`),
+        api<any>(`/api/groups/${groupId}/contribution-plans`),
+        api<any>(`/api/groups/${groupId}/obligations`),
+        api<any>(`/api/groups/${groupId}/contributions`),
+        api<any>(`/api/groups/${groupId}/members`),
+        api<any>(`/api/groups/${groupId}/journal-entries`),
+        api<any>(`/api/groups/${groupId}/funds`),
+        api<any>(`/api/groups/${groupId}/roles`),
+        api<any>(`/api/groups/${groupId}/reports/collections`),
+        api<any>(`/api/groups/${groupId}/reports/member-statement`),
+        api<any>(`/api/groups/${groupId}/audit-logs`),
+      ]);
+      setDashboard(d);
+      setPlans(p.plans || []);
+      setObligations(o.obligations || []);
+      setContributions(c.contributions || []);
+      setMembers(m.members || []);
+      setJournal(j.entries || []);
+      setFunds(f.funds || []);
+      setRoles(r.roles || []);
+      setCollections(col || null);
+      setStatement(st || null);
+      setAuditLogs(al.logs || []);
+      if (!payPlanId && p.plans?.[0]) { setPayPlanId(p.plans[0].id); setPayAmount(p.plans[0].amount); }
+      if (!payMemberId && m.members?.[0]) setPayMemberId(m.members[0].id);
+      if (!planFundId && f.funds?.[0]) setPlanFundId(f.funds[0].id);
+      if (!newMemberRoleId && r.roles?.length) { const mem = r.roles.find((x:any)=>x.name==='Member'); setNewMemberRoleId(mem?.id || r.roles[0].id); }
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { loadAll(); /* eslint-disable-next-line */ }, [groupId]);
+
+  async function submitManualPayment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!groupId) return;
+    setSavingPayment(true); setError(null); setNotice(null);
+    try {
+      const res = await api<any>(`/api/groups/${groupId}/contributions/manual`, {
+        method: "POST",
+        body: JSON.stringify({
+          memberId: payMemberId,
+          planId: payPlanId,
+          amount: Number(payAmount),
+          channel: payChannel,
+          reference: payRef || undefined,
+          notes: payNotes || undefined,
+          occurredAt: payDate ? new Date(payDate + "T12:00:00").toISOString() : undefined,
+        }),
+      });
+      setNotice(`Contribution recorded. Receipt ${res.payment.reference}, journal ${res.journal.entryNo}.`);
+      setPayRef(""); setPayNotes("");
+      await loadAll();
+    } catch (e: any) { setError(e.message); } finally { setSavingPayment(false); }
+  }
+
+  async function submitPlan(e: React.FormEvent) {
+    e.preventDefault();
+    if (!groupId) return;
+    setSavingPlan(true); setError(null); setNotice(null);
+    try {
+      await api<any>(`/api/groups/${groupId}/contribution-plans`, {
+        method: "POST",
+        body: JSON.stringify({ name: planName, amount: Number(planAmount), fundId: planFundId, frequency: planFreq, dueDay: planDueDay, isMandatory: planMandatory, amountType: "FIXED" }),
+      });
+      setNotice("Contribution plan created.");
+      setPlanName("");
+      await loadAll();
+    } catch (e: any) { setError(e.message); } finally { setSavingPlan(false); }
+  }
+
+  async function submitCreateGroup(e: React.FormEvent) {
+    e.preventDefault();
+    setCreatingGroup(true); setError(null); setNotice(null);
+    try {
+      const res = await api<any>('/api/groups', {
+        method: 'POST',
+        body: JSON.stringify({ name: newGroupName, location: newGroupLocation || undefined, registrationType: newGroupRegType || undefined, paybill: newGroupPaybill || undefined }),
+      });
+      setNotice(`Group created: ${res.group?.name || newGroupName}`);
+      setNewGroupName(''); setNewGroupLocation(''); setNewGroupRegType(''); setNewGroupPaybill('');
+      await refreshMe();
+      if (res.group?.id) setGroupId(res.group.id);
+      setTab('dashboard');
+    } catch (e:any) { setError(e.message); } finally { setCreatingGroup(false); }
+  }
+  async function submitCreateFund(e: React.FormEvent) {
+    e.preventDefault();
+    if (!groupId) return;
+    setCreatingFund(true); setError(null); setNotice(null);
+    try {
+      await api<any>(`/api/groups/${groupId}/funds`, { method: 'POST', body: JSON.stringify({ name: newFundName, type: newFundType }) });
+      setNotice('Fund created.');
+      setNewFundName('');
+      await loadAll();
+    } catch (e:any) { setError(e.message); } finally { setCreatingFund(false); }
+  }
+
+  async function toggleActivity(key: string, isEnabled: boolean) {
+    if (!groupId) return;
+    setError(null); setNotice(null);
+    try {
+      await api<any>(`/api/groups/${groupId}/activities/${key}`, { method: 'PATCH', body: JSON.stringify({ isEnabled }) });
+      setNotice(`Activity ${key} ${isEnabled ? 'enabled' : 'disabled'}.`);
+      await loadAll();
+    } catch (e:any) { setError(e.message); }
+  }
+
+  async function saveGroupSettings(e: React.FormEvent) {
+    e.preventDefault();
+    if (!groupId) return;
+    setSavingSettings(true); setError(null); setNotice(null);
+    try {
+      await api<any>(`/api/groups/${groupId}`, { method: 'PATCH', body: JSON.stringify({ name: settingsName || undefined, location: settingsLocation || undefined, paybill: settingsPaybill || undefined }) });
+      setNotice('Group settings saved.');
+      await loadAll(); await refreshMe();
+    } catch (e:any) { setError(e.message); } finally { setSavingSettings(false); }
+  }
+
+  async function submitMember(e: React.FormEvent) {
+    e.preventDefault();
+    if (!groupId) return;
+    setAddingMember(true); setError(null); setNotice(null);
+    try {
+      const res = await api<any>(`/api/groups/${groupId}/members`, {
+        method: "POST",
+        body: JSON.stringify({ name: newMemberName, phone: newMemberPhone, roleId: newMemberRoleId || undefined }),
+      });
+      setNotice(res.tempPassword ? `Member added. Temporary password (dev only): ${res.tempPassword}` : "Member added.");
+      setNewMemberName(""); setNewMemberPhone("");
+      await loadAll();
+      await refreshMe();
+    } catch (e: any) { setError(e.message); } finally { setAddingMember(false); }
+  }
+
+  async function reverseContribution(contributionId: string) {
+    if (!groupId) return;
+    const reason = window.prompt('Reason for reversal (required):');
+    if (!reason || reason.trim().length < 3) return;
+    setError(null); setNotice(null);
+    try {
+      const res = await api<any>(`/api/groups/${groupId}/contributions/${contributionId}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) });
+      setNotice(`Contribution reversed. Reversal entry: ${res.reversal?.entryNo || 'posted'}`);
+      await loadAll();
+    } catch (e: any) { setError(e.message); }
+  }
+
+  function prefillPayment(ob: any) {
+    setPayMemberId(ob.member?.id || '');
+    setPayPlanId(ob.plan?.id || '');
+    const due = Math.max(0, (ob.amountDue || 0) - (ob.amountPaid || 0));
+    setPayAmount(due > 0 ? due : (ob.plan?.amount || 0));
+    setTab('contributions');
+    setNotice(`Prefilled payment for ${ob.member?.user?.name || 'member'} - ${ob.plan?.name || 'plan'} (${ob.periodLabel}).`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  const summary = dashboard?.summary;
+  const group = dashboard?.group;
+
+  useEffect(() => {
+    if (group) {
+      setSettingsName(group.name || "");
+      setSettingsLocation(group.location || "");
+      setSettingsPaybill(group.paybill || "");
+    }
+  }, [group?.id]);
+
+  return (
+    <div className="min-h-screen bg-slate-50">
+      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-700 text-white font-black flex items-center justify-center">J</div>
+            <div className="min-w-0">
+              <div className="font-bold text-slate-900 leading-tight">Jumuika</div>
+              <div className="text-xs text-slate-500 truncate">
+                {memberships.length > 0 ? (
+                  <select value={groupId} onChange={e=>setGroupId(e.target.value)} className="bg-transparent focus:outline-none text-slate-600 max-w-[260px]">
+                    {memberships.map(m => <option key={m.groupId} value={m.groupId}>{(m as any).group?.name || m.groupId}</option>)}
+                  </select>
+                ) : "No group"}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="text-right hidden sm:block">
+              <div className="text-sm font-medium text-slate-800">{user.name}</div>
+              <div className="text-xs text-slate-500">{activeMembership?.role?.name || "Member"}</div>
+            </div>
+            <button onClick={onLogout} className="px-3 py-2 rounded-lg text-sm border border-slate-300 hover:bg-slate-50">Log out</button>
+          </div>
+        </div>
+      </header>
+
+      <div className="max-w-7xl mx-auto px-4 py-5">
+        {error && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+        {notice && <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div>}
+
+        {!groupId ? (
+          <div className="max-w-xl">
+            <Card title="Create your first group" subtitle="Start a group, configure funds and contribution plans, then add members.">
+              <form onSubmit={submitCreateGroup} className="space-y-3">
+                <label className="block text-sm"><span className="text-slate-700">Group name</span><input value={newGroupName} onChange={e=>setNewGroupName(e.target.value)} required className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" placeholder="Upendo Community Group" /></label>
+                <label className="block text-sm"><span className="text-slate-700">Location (optional)</span><input value={newGroupLocation} onChange={e=>setNewGroupLocation(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" placeholder="Kasarani, Nairobi" /></label>
+                <label className="block text-sm"><span className="text-slate-700">Registration type (optional)</span><input value={newGroupRegType} onChange={e=>setNewGroupRegType(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" placeholder="Self-Help Group" /></label>
+                <label className="block text-sm"><span className="text-slate-700">PayBill / Till (optional)</span><input value={newGroupPaybill} onChange={e=>setNewGroupPaybill(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" placeholder="522533" /></label>
+                <button disabled={creatingGroup} className="px-4 py-2.5 rounded-xl bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-60">{creatingGroup ? 'Creating...' : 'Create group'}</button>
+              </form>
+            </Card>
+          </div>
+        ) : (
+          <>
+            <div className="mb-5 flex flex-wrap gap-2">
+              {[
+                ["dashboard","Dashboard"],
+                ["contributions","Contributions"],
+                ["ledger","Ledger"],
+                ["members","Members"],
+                ["reports","Reports"],
+                ["settings","Settings"],
+              ].map(([k,label]) => (
+                <button key={k} onClick={()=>setTab(k as any)} className={`px-4 py-2 rounded-xl text-sm font-semibold border ${tab===k?"bg-emerald-700 text-white border-emerald-700":"bg-white text-slate-700 border-slate-200 hover:bg-slate-50"}`}>{label}</button>
+              ))}
+              <button onClick={loadAll} className="ml-auto px-4 py-2 rounded-xl text-sm font-medium border border-slate-200 bg-white hover:bg-slate-50">{loading?"Refreshing...":"Refresh"}</button>
+            </div>
+
+            {tab === "dashboard" && (
+              <div className="space-y-5">
+                {canManage && (
+                  <Card title="Create another group" subtitle="A user can belong to multiple groups (multi-tenant).">
+                    <form onSubmit={submitCreateGroup} className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                      <label className="block text-sm"><span className="text-slate-700">Group name</span><input value={newGroupName} onChange={e=>setNewGroupName(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" placeholder="New group name" /></label>
+                      <label className="block text-sm"><span className="text-slate-700">Location</span><input value={newGroupLocation} onChange={e=>setNewGroupLocation(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+                      <label className="block text-sm"><span className="text-slate-700">Registration type</span><input value={newGroupRegType} onChange={e=>setNewGroupRegType(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+                      <label className="block text-sm"><span className="text-slate-700">PayBill/Till</span><input value={newGroupPaybill} onChange={e=>setNewGroupPaybill(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+                      <button disabled={creatingGroup || !newGroupName.trim()} className="px-4 py-2.5 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 disabled:opacity-60">{creatingGroup?'Creating...':'Create group'}</button>
+                    </form>
+                  </Card>
+                )}
+                <div className="bg-gradient-to-r from-emerald-800 to-emerald-600 rounded-2xl p-5 text-white">
+                  <div className="text-emerald-100 text-sm">{group?.name || "Group"}{group?.location ? ` â€¢ ${group.location}` : ""}</div>
+                  <div className="mt-1 text-2xl font-bold">Group overview</div>
+                  <div className="mt-4 grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <Stat label="Cash / M-Pesa balance" value={fmtKsh(summary?.cashBalance || 0)} />
+                    <Stat label="Collected (period)" value={fmtKsh(summary?.collectedThisPeriod || 0)} />
+                    <Stat label="Outstanding (period)" value={fmtKsh(summary?.outstandingThisPeriod || 0)} />
+                    <Stat label="My contributions (total)" value={fmtKsh(summary?.myContributionsTotal || 0)} />
+                  </div>
+                </div>
+
+                <div className="grid md:grid-cols-2 gap-5">
+                  <Card title="Fund balances" subtitle="Derived from posted ledger entries">
+                    <div className="space-y-3">
+                      {(dashboard?.fundBalances || []).map((f:any) => (
+                        <div key={f.id} className="flex items-center justify-between gap-3">
+                          <div>
+                            <div className="text-sm font-medium text-slate-800">{f.name}</div>
+                            <div className="text-xs text-slate-500">{f.type}</div>
+                          </div>
+                          <div className="font-semibold text-slate-900">{fmtKsh(f.balance)}</div>
+                        </div>
+                      ))}
+                      {(!dashboard?.fundBalances || dashboard.fundBalances.length===0) && <div className="text-sm text-slate-500">No funds.</div>}
+                    </div>
+                  </Card>
+
+                  <Card title="My obligations (this period)" subtitle={`Period: ${dashboard?.period || "-"}`}>
+                    <div className="space-y-3">
+                      {(dashboard?.myObligations || []).map((o:any) => (
+                        <div key={o.id} className="flex items-center justify-between gap-3">
+                          <div>
+                            <div className="text-sm font-medium text-slate-800">{o.plan?.name}</div>
+                            <div className="text-xs text-slate-500">Due {fmtKsh(o.amountDue)} â€¢ Paid {fmtKsh(o.amountPaid)}</div>
+                          </div>
+                          <span className={`text-xs px-2 py-1 rounded-full font-semibold ${o.status==="PAID"?"bg-emerald-100 text-emerald-800":o.status==="PARTIAL"?"bg-amber-100 text-amber-800":"bg-slate-100 text-slate-700"}`}>{o.status}</span>
+                        </div>
+                      ))}
+                      {(!dashboard?.myObligations || dashboard.myObligations.length===0) && <div className="text-sm text-slate-500">No obligations found.</div>}
+                    </div>
+                  </Card>
+                </div>
+
+                <Card title="Recent contributions" subtitle="Latest recorded payments (manual or integrated later)">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Date</th><th className="py-2 pr-3">Member</th><th className="py-2 pr-3">Plan</th><th className="py-2 pr-3">Amount</th><th className="py-2 pr-3">Ref</th><th className="py-2 pr-3">Status</th></tr></thead>
+                      <tbody>
+                        {(dashboard?.recentContributions || []).map((c:any) => (
+                          <tr key={c.id} className="border-b last:border-0">
+                            <td className="py-2 pr-3 whitespace-nowrap">{new Date(c.occurredAt).toLocaleDateString()}</td>
+                            <td className="py-2 pr-3">{c.member?.user?.name}</td>
+                            <td className="py-2 pr-3">{c.plan?.name}</td>
+                            <td className="py-2 pr-3 font-medium">{fmtKsh(c.amount)}</td>
+                            <td className="py-2 pr-3 text-xs text-slate-500">{c.reference}</td>
+                            <td className="py-2 pr-3"><span className={`text-xs px-2 py-1 rounded-full font-semibold ${c.status==='CONFIRMED'?'bg-emerald-100 text-emerald-800':c.status==='REVERSED'?'bg-rose-100 text-rose-800':'bg-slate-100 text-slate-700'}`}>{c.status}</span></td>
+                          </tr>
+                        ))}
+                        {(!dashboard?.recentContributions || dashboard.recentContributions.length===0) && <tr><td className="py-3 text-slate-500" colSpan={6}>No contributions recorded yet.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+              </div>
+            )}
+
+            {tab === "contributions" && (
+              <div className="space-y-5">
+                <div className="grid lg:grid-cols-2 gap-5">
+                  <Card title="Contribution plans" subtitle="Configured rules (blueprint: configurable contribution engine)">
+                    <div className="space-y-3">
+                      {plans.map((p:any) => (
+                        <div key={p.id} className="border border-slate-200 rounded-xl p-3 flex items-start justify-between gap-3">
+                          <div>
+                            <div className="font-medium text-slate-900">{p.name}</div>
+                            <div className="text-xs text-slate-500 mt-0.5">{p.frequency} â€¢ Due {p.dueDay || "-"} â€¢ Fund: {p.fund?.name} â€¢ {p.isMandatory ? "Mandatory" : "Voluntary"}</div>
+                          </div>
+                          <div className="font-semibold text-emerald-800">{fmtKsh(p.amount)}</div>
+                        </div>
+                      ))}
+                      {plans.length===0 && <div className="text-sm text-slate-500">No plans yet.</div>}
+                    </div>
+                  </Card>
+
+                  <Card title="Record manual contribution" subtitle="Manual recording now. M-Pesa STK push is a future add-on.">
+                    {!canManage ? (
+                      <div className="text-sm text-slate-600">Only group managers (Admin/Treasurer/Secretary/Accountant) can record manual contributions.</div>
+                    ) : (
+                      <form onSubmit={submitManualPayment} className="space-y-3">
+                        <div className="grid sm:grid-cols-2 gap-3">
+                          <label className="block text-sm">
+                            <span className="text-slate-700">Member</span>
+                            <select value={payMemberId} onChange={e=>setPayMemberId(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2">
+                              {members.map((m:any)=>(<option key={m.id} value={m.id}>{m.user?.name} ({m.memberNo || m.user?.phone})</option>))}
+                            </select>
+                          </label>
+                          <label className="block text-sm">
+                            <span className="text-slate-700">Plan</span>
+                            <select value={payPlanId} onChange={e=>{setPayPlanId(e.target.value); const p=plans.find((x:any)=>x.id===e.target.value); if(p) setPayAmount(p.amount);}} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2">
+                              {plans.map((p:any)=>(<option key={p.id} value={p.id}>{p.name}</option>))}
+                            </select>
+                          </label>
+                          <label className="block text-sm">
+                            <span className="text-slate-700">Amount (KES)</span>
+                            <input type="number" min={1} value={payAmount} onChange={e=>setPayAmount(Number(e.target.value))} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" />
+                          </label>
+                          <label className="block text-sm">
+                            <span className="text-slate-700">Channel</span>
+                            <select value={payChannel} onChange={e=>setPayChannel(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2">
+                              <option value="CASH">Cash (recorded manually)</option>
+                              <option value="MPESA_MANUAL">M-Pesa (manual confirmation)</option>
+                              <option value="BANK">Bank transfer (manual)</option>
+                              <option value="AIRTEL_MANUAL">Airtel Money (manual)</option>
+                            </select>
+                          </label>
+                          <label className="block text-sm">
+                            <span className="text-slate-700">Date received</span>
+                            <input type="date" value={payDate} onChange={e=>setPayDate(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" />
+                          </label>
+                          <label className="block text-sm">
+                            <span className="text-slate-700">Reference (optional)</span>
+                            <input value={payRef} onChange={e=>setPayRef(e.target.value)} placeholder="Receipt / M-Pesa code" className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" />
+                          </label>
+                        </div>
+                        <label className="block text-sm">
+                          <span className="text-slate-700">Notes (optional)</span>
+                          <input value={payNotes} onChange={e=>setPayNotes(e.target.value)} placeholder="e.g. Paid at meeting" className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" />
+                        </label>
+                        <button disabled={savingPayment || !payMemberId || !payPlanId || payAmount<=0} className="px-4 py-2.5 rounded-xl bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-60">
+                          {savingPayment ? "Recording..." : "Record contribution (posts ledger)"}
+                        </button>
+                        <p className="text-xs text-slate-500">This creates a payment record, contribution record, and a balanced double-entry journal entry.</p>
+                      </form>
+                    )}
+                  </Card>
+                </div>
+
+                <Card title="Obligations (current period)" subtitle="What members owe vs paid (plan â†’ obligation â†’ contribution â†’ journal)">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Member</th><th className="py-2 pr-3">Plan</th><th className="py-2 pr-3">Period</th><th className="py-2 pr-3">Due</th><th className="py-2 pr-3">Paid</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">Action</th></tr></thead>
+                      <tbody>
+                        {obligations.map((o:any)=>(
+                          <tr key={o.id} className="border-b last:border-0">
+                            <td className="py-2 pr-3">{o.member?.user?.name}</td>
+                            <td className="py-2 pr-3">{o.plan?.name}</td>
+                            <td className="py-2 pr-3">{o.periodLabel}</td>
+                            <td className="py-2 pr-3">{fmtKsh(o.amountDue)}</td>
+                            <td className="py-2 pr-3">{fmtKsh(o.amountPaid)}</td>
+                            <td className="py-2 pr-3"><span className={`text-xs px-2 py-1 rounded-full font-semibold ${o.status==="PAID"?"bg-emerald-100 text-emerald-800":o.status==="PARTIAL"?"bg-amber-100 text-amber-800":"bg-slate-100 text-slate-700"}`}>{o.status}</span></td>
+                            <td className="py-2 pr-3">{canManage && o.status !== "PAID" && <button onClick={()=>prefillPayment(o)} className="text-xs px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 font-semibold">Record</button>}</td>
+                          </tr>
+                        ))}
+                        {obligations.length===0 && <tr><td className="py-3 text-slate-500" colSpan={7}>No obligations for this period.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+
+                <Card title="Recorded contributions" subtitle="Manual records (M-Pesa STK is a future add-on). Managers can reverse mistakes (creates a reversing journal entry).">
+                  <div className="mb-3 flex gap-2">
+                    <button onClick={()=>setShowMineOnly(false)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${!showMineOnly?'bg-slate-900 text-white border-slate-900':'bg-white text-slate-600 border-slate-200'}`}>All</button>
+                    <button onClick={()=>setShowMineOnly(true)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${showMineOnly?'bg-slate-900 text-white border-slate-900':'bg-white text-slate-600 border-slate-200'}`}>My receipts</button>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Date</th><th className="py-2 pr-3">Member</th><th className="py-2 pr-3">Plan</th><th className="py-2 pr-3">Amount</th><th className="py-2 pr-3">Channel</th><th className="py-2 pr-3">Ref</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">Action</th></tr></thead>
+                      <tbody>
+                        {contributions.filter((c:any)=> !showMineOnly || c.member?.user?.id === user.id).map((c:any) => (
+                          <tr key={c.id} className="border-b last:border-0">
+                            <td className="py-2 pr-3 whitespace-nowrap">{new Date(c.occurredAt).toLocaleDateString()}</td>
+                            <td className="py-2 pr-3">{c.member?.user?.name}</td>
+                            <td className="py-2 pr-3">{c.plan?.name}</td>
+                            <td className="py-2 pr-3 font-medium">{fmtKsh(c.amount)}</td>
+                            <td className="py-2 pr-3 text-xs">{c.payment?.channel || c.source}</td>
+                            <td className="py-2 pr-3 text-xs text-slate-500">{c.reference}</td>
+                            <td className="py-2 pr-3"><span className={`text-xs px-2 py-1 rounded-full font-semibold ${c.status==='CONFIRMED'?'bg-emerald-100 text-emerald-800':c.status==='REVERSED'?'bg-rose-100 text-rose-800':'bg-slate-100 text-slate-700'}`}>{c.status}</span></td>
+                            <td className="py-2 pr-3">{canManage && c.status==='CONFIRMED' && <button onClick={()=>reverseContribution(c.id)} className="text-xs px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100 font-semibold">Reverse</button>}</td>
+                          </tr>
+                        ))}
+                        {contributions.length===0 && <tr><td className="py-3 text-slate-500" colSpan={8}>No contributions recorded yet.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+
+                {canManage && (
+                  <Card title="Create contribution plan" subtitle="Configurable without code changes">
+                    <form onSubmit={submitPlan} className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      <label className="block text-sm"><span className="text-slate-700">Name</span><input value={planName} onChange={e=>setPlanName(e.target.value)} required className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" placeholder="Monthly Savings" /></label>
+                      <label className="block text-sm"><span className="text-slate-700">Amount (KES)</span><input type="number" min={1} value={planAmount} onChange={e=>setPlanAmount(Number(e.target.value))} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+                      <label className="block text-sm"><span className="text-slate-700">Fund</span><select value={planFundId} onChange={e=>setPlanFundId(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2">{funds.map((f:any)=>(<option key={f.id} value={f.id}>{f.name}</option>))}</select></label>
+                      <label className="block text-sm"><span className="text-slate-700">Frequency</span><select value={planFreq} onChange={e=>setPlanFreq(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2">{["DAILY","WEEKLY","MONTHLY","QUARTERLY","ANNUAL","ONE_TIME","EVENT"].map(f=><option key={f} value={f}>{f}</option>)}</select></label>
+                      <label className="block text-sm"><span className="text-slate-700">Due day</span><input value={planDueDay} onChange={e=>setPlanDueDay(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" placeholder="5th" /></label>
+                      <label className="block text-sm flex items-end gap-2 pb-2"><input type="checkbox" checked={planMandatory} onChange={e=>setPlanMandatory(e.target.checked)} /> <span className="text-slate-700">Mandatory</span></label>
+                      <div className="sm:col-span-2 lg:col-span-3"><button disabled={savingPlan} className="px-4 py-2.5 rounded-xl bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-60">{savingPlan?"Saving...":"Create plan"}</button></div>
+                    </form>
+                  </Card>
+                )}
+              </div>
+            )}
+
+            {tab === "ledger" && (
+              <Card title="Journal entries (double-entry)" subtitle="Every confirmed contribution posts a balanced debit/credit entry. Immutable history (reversals, not deletes).">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Date</th><th className="py-2 pr-3">Entry</th><th className="py-2 pr-3">Description</th><th className="py-2 pr-3">Debit</th><th className="py-2 pr-3">Credit</th><th className="py-2 pr-3">Amount</th><th className="py-2 pr-3">Status</th></tr></thead>
+                    <tbody>
+                      {journal.map((e:any) => {
+                        const debit = e.lines?.find((l:any)=>l.debit>0);
+                        const credit = e.lines?.find((l:any)=>l.credit>0);
+                        return (
+                          <tr key={e.id} className="border-b last:border-0 align-top">
+                            <td className="py-2 pr-3 whitespace-nowrap">{new Date(e.date).toLocaleDateString()}</td>
+                            <td className="py-2 pr-3 font-medium text-slate-800">{e.entryNo}</td>
+                            <td className="py-2 pr-3">
+                              <div>{e.description}</div>
+                              <div className="text-xs text-slate-500">Source: {e.sourceType}{e.contribution?.reference ? ` â€¢ ${e.contribution.reference}` : ""}</div>
+                            </td>
+                            <td className="py-2 pr-3 text-xs">{debit?.account?.code} {debit?.account?.name}</td>
+                            <td className="py-2 pr-3 text-xs">{credit?.account?.code} {credit?.account?.name}</td>
+                            <td className="py-2 pr-3 font-semibold">{fmtKsh(debit?.debit || credit?.credit || 0)}</td>
+                            <td className="py-2 pr-3"><span className={`text-xs px-2 py-1 rounded-full font-semibold ${e.status==='POSTED'?'bg-emerald-100 text-emerald-800':'bg-rose-100 text-rose-800'}`}>{e.status}</span></td>
+                          </tr>
+                        );
+                      })}
+                      {journal.length===0 && <tr><td className="py-3 text-slate-500" colSpan={7}>No journal entries yet.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+            )}
+
+
+            {tab === "settings" && (
+              <div className="space-y-5">
+                <Card title="Group settings" subtitle="Configure the group profile used across receipts and reports.">
+                  <form onSubmit={saveGroupSettings} className="grid sm:grid-cols-2 gap-3">
+                    <label className="block text-sm"><span className="text-slate-700">Group name</span><input value={settingsName} onChange={e=>setSettingsName(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+                    <label className="block text-sm"><span className="text-slate-700">Location</span><input value={settingsLocation} onChange={e=>setSettingsLocation(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+                    <label className="block text-sm"><span className="text-slate-700">PayBill / Till / account ref</span><input value={settingsPaybill} onChange={e=>setSettingsPaybill(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+                    <div className="flex items-end"><button disabled={savingSettings || !canManage} className="px-4 py-2.5 rounded-xl bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-60">{savingSettings?'Saving...':'Save settings'}</button></div>
+                  </form>
+                  {!canManage && <p className="text-xs text-slate-500 mt-2">Only managers can change settings.</p>}
+                </Card>
+
+                <Card title="Activity modules" subtitle="Enable the activities this group uses (configurable platform).">
+                  <div className="space-y-2">
+                    {(group?.activities || []).map((a:any) => (
+                      <div key={a.id} className="flex items-center justify-between gap-3 border border-slate-200 rounded-xl p-3">
+                        <div>
+                          <div className="font-medium text-slate-800">{a.name}</div>
+                          <div className="text-xs text-slate-500">{a.key}</div>
+                        </div>
+                        <button disabled={!canManage} onClick={()=>toggleActivity(a.key, !a.isEnabled)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${a.isEnabled?'bg-emerald-100 text-emerald-800 border-emerald-200':'bg-slate-100 text-slate-600 border-slate-200'} disabled:opacity-60`}>{a.isEnabled ? 'Enabled' : 'Disabled'}</button>
+                      </div>
+                    ))}
+                    {(!group?.activities || group.activities.length===0) && <div className="text-sm text-slate-500">No activities.</div>}
+                  </div>
+                </Card>
+
+                <Card title="Funds" subtitle="Funds separate money purposes (savings, welfare, development, etc.).">
+                  <div className="space-y-2 mb-4">
+                    {(dashboard?.fundBalances || funds || []).map((f:any) => (
+                      <div key={f.id} className="flex items-center justify-between gap-3 border border-slate-200 rounded-xl p-3">
+                        <div><div className="font-medium text-slate-800">{f.name}</div><div className="text-xs text-slate-500">{f.type}</div></div>
+                        <div className="font-semibold">{fmtKsh(f.balance || 0)}</div>
+                      </div>
+                    ))}
+                  </div>
+                  {canManage && (
+                    <form onSubmit={submitCreateFund} className="grid sm:grid-cols-3 gap-3 items-end border-t border-slate-100 pt-4">
+                      <label className="block text-sm"><span className="text-slate-700">Fund name</span><input value={newFundName} onChange={e=>setNewFundName(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" placeholder="Education Fund" /></label>
+                      <label className="block text-sm"><span className="text-slate-700">Type</span>
+                        <select value={newFundType} onChange={e=>setNewFundType(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2">
+                          {['GENERAL','SAVINGS','WELFARE','LOANS','DEVELOPMENT'].map(t=><option key={t} value={t}>{t}</option>)}
+                        </select>
+                      </label>
+                      <button disabled={creatingFund || !newFundName.trim()} className="px-4 py-2.5 rounded-xl bg-slate-900 text-white font-semibold hover:bg-slate-800 disabled:opacity-60">{creatingFund?'Creating...':'Add fund'}</button>
+                    </form>
+                  )}
+                </Card>
+              </div>
+            )}
+
+            {tab === "reports" && (
+              <div className="space-y-5">
+                <Card title="Collections summary (period)" subtitle={`Period: ${collections?.period || dashboard?.period || '-'}`}>
+                  <div className="grid sm:grid-cols-3 gap-3 mb-4">
+                    <div className="rounded-xl bg-slate-50 border border-slate-200 p-3"><div className="text-xs text-slate-500">Expected</div><div className="font-bold text-lg">{fmtKsh(collections?.totals?.due || 0)}</div></div>
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3"><div className="text-xs text-emerald-700">Collected</div><div className="font-bold text-lg text-emerald-800">{fmtKsh(collections?.totals?.paid || 0)}</div></div>
+                    <div className="rounded-xl bg-amber-50 border border-amber-200 p-3"><div className="text-xs text-amber-700">Outstanding</div><div className="font-bold text-lg text-amber-800">{fmtKsh(collections?.totals?.outstanding || 0)}</div></div>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Plan</th><th className="py-2 pr-3">Fund</th><th className="py-2 pr-3">Due</th><th className="py-2 pr-3">Paid</th><th className="py-2 pr-3">Outstanding</th><th className="py-2 pr-3">Completion</th></tr></thead>
+                      <tbody>
+                        {(collections?.byPlan || []).map((r:any)=> (
+                          <tr key={r.planId} className="border-b last:border-0"><td className="py-2 pr-3 font-medium">{r.planName}</td><td className="py-2 pr-3">{r.fundName || '-'}</td><td className="py-2 pr-3">{fmtKsh(r.due)}</td><td className="py-2 pr-3">{fmtKsh(r.paid)}</td><td className="py-2 pr-3">{fmtKsh(r.outstanding)}</td><td className="py-2 pr-3">{r.paidCount}/{r.count}</td></tr>
+                        ))}
+                        {(!collections?.byPlan || collections.byPlan.length===0) && <tr><td className="py-3 text-slate-500" colSpan={6}>No collection data.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+
+                <Card title="My member statement" subtitle={statement?.member ? `${statement.member.user?.name} (${statement.member.memberNo || ''})` : 'Statement'}>
+                  <div className="grid sm:grid-cols-3 gap-3 mb-4">
+                    <div className="rounded-xl bg-slate-50 border border-slate-200 p-3"><div className="text-xs text-slate-500">Total due</div><div className="font-bold">{fmtKsh(statement?.totals?.totalDue || 0)}</div></div>
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3"><div className="text-xs text-emerald-700">Total paid</div><div className="font-bold text-emerald-800">{fmtKsh(statement?.totals?.totalPaid || 0)}</div></div>
+                    <div className="rounded-xl bg-amber-50 border border-amber-200 p-3"><div className="text-xs text-amber-700">Outstanding</div><div className="font-bold text-amber-800">{fmtKsh(statement?.totals?.totalOutstanding || 0)}</div></div>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Date</th><th className="py-2 pr-3">Plan</th><th className="py-2 pr-3">Amount</th><th className="py-2 pr-3">Ref</th><th className="py-2 pr-3">Status</th></tr></thead>
+                      <tbody>
+                        {(statement?.contributions || []).slice(0,20).map((c:any)=>(
+                          <tr key={c.id} className="border-b last:border-0"><td className="py-2 pr-3 whitespace-nowrap">{new Date(c.occurredAt).toLocaleDateString()}</td><td className="py-2 pr-3">{c.plan?.name}</td><td className="py-2 pr-3">{fmtKsh(c.amount)}</td><td className="py-2 pr-3 text-xs text-slate-500">{c.reference}</td><td className="py-2 pr-3"><span className={`text-xs px-2 py-1 rounded-full font-semibold ${c.status==='CONFIRMED'?'bg-emerald-100 text-emerald-800':'bg-rose-100 text-rose-800'}`}>{c.status}</span></td></tr>
+                        ))}
+                        {(!statement?.contributions || statement.contributions.length===0) && <tr><td className="py-3 text-slate-500" colSpan={5}>No statement entries.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+
+                <Card title="Audit log" subtitle="Recent group actions (immutable record)">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Time</th><th className="py-2 pr-3">Actor</th><th className="py-2 pr-3">Action</th><th className="py-2 pr-3">Entity</th></tr></thead>
+                      <tbody>
+                        {auditLogs.map((l:any)=>(
+                          <tr key={l.id} className="border-b last:border-0"><td className="py-2 pr-3 whitespace-nowrap">{new Date(l.createdAt).toLocaleString()}</td><td className="py-2 pr-3">{l.actor?.name || 'System'}</td><td className="py-2 pr-3 font-medium">{l.action}</td><td className="py-2 pr-3 text-xs text-slate-500">{l.entityType}{l.entityId ? ` #${l.entityId.slice(-6)}` : ''}</td></tr>
+                        ))}
+                        {auditLogs.length===0 && <tr><td className="py-3 text-slate-500" colSpan={4}>No audit logs.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+              </div>
+            )}
+            {tab === "members" && (
+              <div className="space-y-5">
+                <Card title="Members" subtitle="Group-scoped membership (a user can belong to multiple groups)">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Member no</th><th className="py-2 pr-3">Name</th><th className="py-2 pr-3">Phone</th><th className="py-2 pr-3">Role</th><th className="py-2 pr-3">Status</th></tr></thead>
+                      <tbody>
+                        {members.map((m:any)=>(
+                          <tr key={m.id} className="border-b last:border-0">
+                            <td className="py-2 pr-3 font-medium">{m.memberNo || "-"}</td>
+                            <td className="py-2 pr-3">{m.user?.name}</td>
+                            <td className="py-2 pr-3">{m.user?.phone}</td>
+                            <td className="py-2 pr-3">{m.role?.name || "Member"}</td>
+                            <td className="py-2 pr-3"><span className="text-xs px-2 py-1 rounded-full bg-emerald-100 text-emerald-800 font-semibold">{m.status}</span></td>
+                          </tr>
+                        ))}
+                        {members.length===0 && <tr><td className="py-3 text-slate-500" colSpan={5}>No members.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+
+                {canManage && (
+                  <Card title="Add member" subtitle="Adds an existing user by phone, or creates a new user (dev returns temp password)">
+                    <form onSubmit={submitMember} className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      <label className="block text-sm"><span className="text-slate-700">Full name</span><input value={newMemberName} onChange={e=>setNewMemberName(e.target.value)} required className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+                      <label className="block text-sm"><span className="text-slate-700">Phone</span><input value={newMemberPhone} onChange={e=>setNewMemberPhone(e.target.value)} required className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" placeholder="07..." /></label>
+                      <label className="block text-sm"><span className="text-slate-700">Role</span><select value={newMemberRoleId} onChange={e=>setNewMemberRoleId(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2">{roles.map((r:any)=>(<option key={r.id} value={r.id}>{r.name}</option>))}</select></label>
+                      <div className="flex items-end"><button disabled={addingMember} className="w-full px-4 py-2.5 rounded-xl bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-60">{addingMember?"Adding...":"Add member"}</button></div>
+                    </form>
+                  </Card>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      <footer className="max-w-7xl mx-auto px-4 pb-8 pt-2 text-xs text-slate-500">
+        Jumuika MVP foundation â€¢ Manual contribution recording â€¢ Double-entry ledger â€¢ M-Pesa STK push: future add-on
+      </footer>
+    </div>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="bg-white/10 rounded-xl p-3 border border-white/10">
+      <div className="text-emerald-100 text-xs">{label}</div>
+      <div className="mt-1 font-bold text-lg">{value}</div>
+    </div>
+  );
+}
+
+function Card({ title, subtitle, children }: { title: string; subtitle?: string; children: any }) {
+  return (
+    <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+      <div className="mb-4">
+        <h2 className="font-semibold text-slate-900">{title}</h2>
+        {subtitle && <p className="text-xs text-slate-500 mt-1">{subtitle}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+
+
+
+
+
