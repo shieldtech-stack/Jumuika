@@ -40,6 +40,49 @@ contributionsRouter.get("/:groupId/contribution-plans", requireAuth, requireGrou
     res.json({ plans });
   } catch (err) { next(err); }
 });
+const planUpdateSchema = z.object({
+  name: z.string().min(2).optional(),
+  purpose: z.string().optional().nullable(),
+  amount: z.number().int().positive().optional(),
+  amountType: z.enum(["FIXED", "VARIABLE"]).optional(),
+  frequency: z.enum(["DAILY", "WEEKLY", "MONTHLY", "QUARTERLY", "ANNUAL", "ONE_TIME", "EVENT"]).optional(),
+  dueDay: z.string().optional().nullable(),
+  graceDays: z.number().int().min(0).optional(),
+  penaltyAmount: z.number().int().min(0).optional(),
+  isMandatory: z.boolean().optional(),
+  isActive: z.boolean().optional(),
+});
+
+contributionsRouter.patch("/:groupId/contribution-plans/:planId", requireAuth, requireGroupAccess, async (req: AuthedRequest, res, next) => {
+  try {
+    if (!canManage(req)) return res.status(403).json({ error: "Insufficient permissions" });
+    const groupId = (req as any).groupId as string;
+    const planId = String(req.params.planId);
+    const data = planUpdateSchema.parse(req.body);
+    const existing = await prisma.contributionPlan.findFirst({ where: { id: planId, groupId } });
+    if (!existing) return res.status(404).json({ error: "Contribution plan not found" });
+    const plan = await prisma.contributionPlan.update({
+      where: { id: planId },
+      data: {
+        ...(data.name !== undefined ? { name: data.name.trim() } : {}),
+        ...(data.purpose !== undefined ? { purpose: data.purpose?.trim() || null } : {}),
+        ...(data.amount !== undefined ? { amount: data.amount } : {}),
+        ...(data.amountType !== undefined ? { amountType: data.amountType } : {}),
+        ...(data.frequency !== undefined ? { frequency: data.frequency } : {}),
+        ...(data.dueDay !== undefined ? { dueDay: data.dueDay?.trim() || null } : {}),
+        ...(data.graceDays !== undefined ? { graceDays: data.graceDays } : {}),
+        ...(data.penaltyAmount !== undefined ? { penaltyAmount: data.penaltyAmount } : {}),
+        ...(data.isMandatory !== undefined ? { isMandatory: data.isMandatory } : {}),
+        ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
+      },
+      include: { fund: true },
+    });
+    await prisma.auditLog.create({
+      data: { groupId, actorId: req.user!.id, action: "CONTRIBUTION_PLAN_UPDATED", entityType: "ContributionPlan", entityId: plan.id, metadata: JSON.stringify(data) },
+    });
+    res.json({ plan });
+  } catch (err) { next(err); }
+});
 
 contributionsRouter.post("/:groupId/contribution-plans", requireAuth, requireGroupAccess, async (req: AuthedRequest, res, next) => {
   try {
@@ -75,10 +118,10 @@ contributionsRouter.get("/:groupId/obligations", requireAuth, requireGroupAccess
   try {
     const groupId = (req as any).groupId as string;
     const period = (req.query.period as string) || currentPeriod();
-    // Ensure obligations exist for all active members for active mandatory/fixed plans for this period (MVP convenience)
+    // Ensure obligations exist for all active members for active plans for this period (MVP convenience)
     const [members, plans] = await Promise.all([
       prisma.groupMember.findMany({ where: { groupId, status: "ACTIVE" }, select: { id: true } }),
-      prisma.contributionPlan.findMany({ where: { groupId, isActive: true }, select: { id: true, amount: true, amountType: true } }),
+      prisma.contributionPlan.findMany({ where: { groupId, isActive: true }, select: { id: true, amount: true, amountType: true, isMandatory: true } }),
     ]);
     for (const plan of plans) {
       for (const m of members) {
@@ -351,4 +394,6 @@ contributionsRouter.get("/:groupId/contributions/:contributionId", requireAuth, 
     res.json({ contribution });
   } catch (err) { next(err); }
 });
+
+
 

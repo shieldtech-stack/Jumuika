@@ -125,3 +125,13 @@ Legend: **Built** = implemented in MVP; **Partial** = some foundation exists; **
 ## 7. Bottom Line
 
 The project has a **working MVP foundation** for the blueprint’s most important core: group-scoped configuration plus a real double-entry contribution ledger with manual recording. It is suitable for **demo/internal validation** of that slice, but **not yet ready** for pilot/production use for real group money without the controls, integrations, workflows, and compliance hardening listed above.
+
+## 8. Progress Update (2026-12-07)
+
+Implemented after the initial report (typechecked: API + web):
+
+- **Contribution plan configuration (engine UI gap):** plan create form now exposes purpose, mountType (FIXED/VARIABLE), graceDays, and penaltyAmount; plans show these fields and can be activated/deactivated.
+- **API:** PATCH /api/groups/:groupId/contribution-plans/:planId (manager-only, audited) for plan updates/activation.
+- **Member lifecycle (partial):** manager can suspend/activate a member from the UI; API PATCH /api/groups/:groupId/members/:memberId (status/roleId/memberNo, audited). Self-status change blocked in UI.
+- **Reports/exports:** CSV export endpoints for collections summary and member statement (/reports/collections/export, /reports/member-statement/export) with UI “Export CSV” buttons. Member-statement export respects self-vs-manager access.
+- **Still deferred/not built:** M-Pesa STK/PayBill integration (manual recording remains active), maker-checker approvals, period close, scheduled obligation/penalty engine, full PWA/offline, loans/savings/MGR/welfare workflows, PDF/Excel full report suite, 2FA/production hardening.

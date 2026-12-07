@@ -43,6 +43,10 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
   const [planFreq, setPlanFreq] = useState("MONTHLY");
   const [planDueDay, setPlanDueDay] = useState("5th");
   const [planMandatory, setPlanMandatory] = useState(true);
+  const [planAmountType, setPlanAmountType] = useState("FIXED");
+  const [planGraceDays, setPlanGraceDays] = useState<number>(0);
+  const [planPenalty, setPlanPenalty] = useState<number>(0);
+  const [planPurpose, setPlanPurpose] = useState("");
   const [savingPlan, setSavingPlan] = useState(false);
 
   // add member form
@@ -145,12 +149,22 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
     try {
       await api<any>(`/api/groups/${groupId}/contribution-plans`, {
         method: "POST",
-        body: JSON.stringify({ name: planName, amount: Number(planAmount), fundId: planFundId, frequency: planFreq, dueDay: planDueDay, isMandatory: planMandatory, amountType: "FIXED" }),
+        body: JSON.stringify({ name: planName, purpose: planPurpose || undefined, amount: Number(planAmount), fundId: planFundId, frequency: planFreq, dueDay: planDueDay, isMandatory: planMandatory, amountType: planAmountType, graceDays: Number(planGraceDays||0), penaltyAmount: Number(planPenalty||0) }),
       });
       setNotice("Contribution plan created.");
-      setPlanName("");
+      setPlanName(""); setPlanPurpose("");
       await loadAll();
     } catch (e: any) { setError(e.message); } finally { setSavingPlan(false); }
+  }
+
+  async function togglePlanActive(plan: any) {
+    if (!groupId) return;
+    setError(null); setNotice(null);
+    try {
+      await api<any>(`/api/groups/${groupId}/contribution-plans/${plan.id}`, { method: 'PATCH', body: JSON.stringify({ isActive: !plan.isActive }) });
+      setNotice(`Plan ${!plan.isActive ? 'activated' : 'deactivated'}.`);
+      await loadAll();
+    } catch (e:any) { setError(e.message); }
   }
 
   async function submitCreateGroup(e: React.FormEvent) {
@@ -189,6 +203,15 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
       await loadAll();
     } catch (e:any) { setError(e.message); }
   }
+  async function updateMember(memberId: string, data: any) {
+    if (!groupId) return;
+    setError(null); setNotice(null);
+    try {
+      await api<any>(`/api/groups/${groupId}/members/${memberId}`, { method: 'PATCH', body: JSON.stringify(data) });
+      setNotice('Member updated.');
+      await loadAll();
+    } catch (e:any) { setError(e.message); }
+  }
 
   async function saveGroupSettings(e: React.FormEvent) {
     e.preventDefault();
@@ -199,6 +222,24 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
       setNotice('Group settings saved.');
       await loadAll(); await refreshMe();
     } catch (e:any) { setError(e.message); } finally { setSavingSettings(false); }
+  }
+  function exportCsv(kind: 'collections' | 'statement') {
+    if (!groupId) return;
+    const path = kind === 'collections'
+      ? `/api/groups/${groupId}/reports/collections/export`
+      : `/api/groups/${groupId}/reports/member-statement/export`;
+    const token = localStorage.getItem('jumuika_token');
+    fetch(path, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+      .then(async (r) => {
+        if (!r.ok) throw new Error('Export failed');
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = kind === 'collections' ? `collections-${dashboard?.period || 'period'}.csv` : 'member-statement.csv';
+        document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      })
+      .catch((e:any) => setError(e.message || 'Export failed'));
   }
 
   async function submitMember(e: React.FormEvent) {
@@ -393,13 +434,17 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                 <div className="grid lg:grid-cols-2 gap-5">
                   <Card title="Contribution plans" subtitle="Configured rules (blueprint: configurable contribution engine)">
                     <div className="space-y-3">
-                      {plans.map((p:any) => (
-                        <div key={p.id} className="border border-slate-200 rounded-xl p-3 flex items-start justify-between gap-3">
+                                            {plans.map((p:any) => (
+                        <div key={p.id} className={`border rounded-xl p-3 flex items-start justify-between gap-3 ${p.isActive ? 'border-slate-200' : 'border-amber-200 bg-amber-50/40'}`}>
                           <div>
-                            <div className="font-medium text-slate-900">{p.name}</div>
-                            <div className="text-xs text-slate-500 mt-0.5">{p.frequency} â€¢ Due {p.dueDay || "-"} â€¢ Fund: {p.fund?.name} â€¢ {p.isMandatory ? "Mandatory" : "Voluntary"}</div>
+                            <div className="font-medium text-slate-900 flex items-center gap-2">{p.name} {!p.isActive && <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">Inactive</span>}</div>
+                            <div className="text-xs text-slate-500 mt-0.5">{p.frequency} • Due {p.dueDay || "-"} • Fund: {p.fund?.name} • {p.isMandatory ? "Mandatory" : "Voluntary"} • {p.amountType}</div>
+                            <div className="text-[11px] text-slate-400 mt-0.5">Grace {p.graceDays || 0}d • Penalty {fmtKsh(p.penaltyAmount || 0)}</div>
                           </div>
-                          <div className="font-semibold text-emerald-800">{fmtKsh(p.amount)}</div>
+                          <div className="text-right">
+                            <div className="font-semibold text-emerald-800">{fmtKsh(p.amount)}</div>
+                            {canManage && <button onClick={()=>togglePlanActive(p)} className="mt-2 text-xs px-2 py-1 rounded border border-slate-300 hover:bg-slate-50">{p.isActive ? 'Deactivate' : 'Activate'}</button>}
+                          </div>
                         </div>
                       ))}
                       {plans.length===0 && <div className="text-sm text-slate-500">No plans yet.</div>}
@@ -512,10 +557,14 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                   <Card title="Create contribution plan" subtitle="Configurable without code changes">
                     <form onSubmit={submitPlan} className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                       <label className="block text-sm"><span className="text-slate-700">Name</span><input value={planName} onChange={e=>setPlanName(e.target.value)} required className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" placeholder="Monthly Savings" /></label>
+                      <label className="block text-sm"><span className="text-slate-700">Purpose (optional)</span><input value={planPurpose} onChange={e=>setPlanPurpose(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" placeholder="Member savings" /></label>
                       <label className="block text-sm"><span className="text-slate-700">Amount (KES)</span><input type="number" min={1} value={planAmount} onChange={e=>setPlanAmount(Number(e.target.value))} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+                      <label className="block text-sm"><span className="text-slate-700">Amount type</span><select value={planAmountType} onChange={e=>setPlanAmountType(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2"><option value="FIXED">FIXED</option><option value="VARIABLE">VARIABLE</option></select></label>
                       <label className="block text-sm"><span className="text-slate-700">Fund</span><select value={planFundId} onChange={e=>setPlanFundId(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2">{funds.map((f:any)=>(<option key={f.id} value={f.id}>{f.name}</option>))}</select></label>
                       <label className="block text-sm"><span className="text-slate-700">Frequency</span><select value={planFreq} onChange={e=>setPlanFreq(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2">{["DAILY","WEEKLY","MONTHLY","QUARTERLY","ANNUAL","ONE_TIME","EVENT"].map(f=><option key={f} value={f}>{f}</option>)}</select></label>
                       <label className="block text-sm"><span className="text-slate-700">Due day</span><input value={planDueDay} onChange={e=>setPlanDueDay(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" placeholder="5th" /></label>
+                      <label className="block text-sm"><span className="text-slate-700">Grace days</span><input type="number" min={0} value={planGraceDays} onChange={e=>setPlanGraceDays(Number(e.target.value))} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+                      <label className="block text-sm"><span className="text-slate-700">Penalty (KES)</span><input type="number" min={0} value={planPenalty} onChange={e=>setPlanPenalty(Number(e.target.value))} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
                       <label className="block text-sm flex items-end gap-2 pb-2"><input type="checkbox" checked={planMandatory} onChange={e=>setPlanMandatory(e.target.checked)} /> <span className="text-slate-700">Mandatory</span></label>
                       <div className="sm:col-span-2 lg:col-span-3"><button disabled={savingPlan} className="px-4 py-2.5 rounded-xl bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-60">{savingPlan?"Saving...":"Create plan"}</button></div>
                     </form>
@@ -610,6 +659,9 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
             {tab === "reports" && (
               <div className="space-y-5">
                 <Card title="Collections summary (period)" subtitle={`Period: ${collections?.period || dashboard?.period || '-'}`}>
+                  <div className="mb-3 flex gap-2">
+                    <button onClick={()=>exportCsv('collections')} className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-50">Export CSV</button>
+                  </div>
                   <div className="grid sm:grid-cols-3 gap-3 mb-4">
                     <div className="rounded-xl bg-slate-50 border border-slate-200 p-3"><div className="text-xs text-slate-500">Expected</div><div className="font-bold text-lg">{fmtKsh(collections?.totals?.due || 0)}</div></div>
                     <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3"><div className="text-xs text-emerald-700">Collected</div><div className="font-bold text-lg text-emerald-800">{fmtKsh(collections?.totals?.paid || 0)}</div></div>
@@ -629,6 +681,9 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                 </Card>
 
                 <Card title="My member statement" subtitle={statement?.member ? `${statement.member.user?.name} (${statement.member.memberNo || ''})` : 'Statement'}>
+                  <div className="mb-3 flex gap-2">
+                    <button onClick={()=>exportCsv('statement')} className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-50">Export CSV</button>
+                  </div>
                   <div className="grid sm:grid-cols-3 gap-3 mb-4">
                     <div className="rounded-xl bg-slate-50 border border-slate-200 p-3"><div className="text-xs text-slate-500">Total due</div><div className="font-bold">{fmtKsh(statement?.totals?.totalDue || 0)}</div></div>
                     <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3"><div className="text-xs text-emerald-700">Total paid</div><div className="font-bold text-emerald-800">{fmtKsh(statement?.totals?.totalPaid || 0)}</div></div>
@@ -667,7 +722,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                 <Card title="Members" subtitle="Group-scoped membership (a user can belong to multiple groups)">
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm">
-                      <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Member no</th><th className="py-2 pr-3">Name</th><th className="py-2 pr-3">Phone</th><th className="py-2 pr-3">Role</th><th className="py-2 pr-3">Status</th></tr></thead>
+                      <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Member no</th><th className="py-2 pr-3">Name</th><th className="py-2 pr-3">Phone</th><th className="py-2 pr-3">Role</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">Action</th></tr></thead>
                       <tbody>
                         {members.map((m:any)=>(
                           <tr key={m.id} className="border-b last:border-0">
@@ -675,10 +730,16 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                             <td className="py-2 pr-3">{m.user?.name}</td>
                             <td className="py-2 pr-3">{m.user?.phone}</td>
                             <td className="py-2 pr-3">{m.role?.name || "Member"}</td>
-                            <td className="py-2 pr-3"><span className="text-xs px-2 py-1 rounded-full bg-emerald-100 text-emerald-800 font-semibold">{m.status}</span></td>
+                            <td className="py-2 pr-3"><span className={`text-xs px-2 py-1 rounded-full font-semibold ${m.status==='ACTIVE'?'bg-emerald-100 text-emerald-800':m.status==='SUSPENDED'?'bg-amber-100 text-amber-800':'bg-slate-200 text-slate-700'}`}>{m.status}</span></td>
+                            <td className="py-2 pr-3">{canManage && m.user?.id !== user.id && (
+                              <div className="flex gap-1">
+                                {m.status !== 'ACTIVE' && <button onClick={()=>updateMember(m.id,{status:'ACTIVE'})} className="text-xs px-2 py-1 rounded border border-emerald-200 text-emerald-800">Activate</button>}
+                                {m.status === 'ACTIVE' && <button onClick={()=>updateMember(m.id,{status:'SUSPENDED'})} className="text-xs px-2 py-1 rounded border border-amber-200 text-amber-800">Suspend</button>}
+                              </div>
+                            )}</td>
                           </tr>
                         ))}
-                        {members.length===0 && <tr><td className="py-3 text-slate-500" colSpan={5}>No members.</td></tr>}
+                        {members.length===0 && <tr><td className="py-3 text-slate-500" colSpan={6}>No members.</td></tr>}
                       </tbody>
                     </table>
                   </div>
@@ -727,6 +788,14 @@ function Card({ title, subtitle, children }: { title: string; subtitle?: string;
     </div>
   );
 }
+
+
+
+
+
+
+
+
 
 
 

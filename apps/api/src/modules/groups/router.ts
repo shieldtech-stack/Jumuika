@@ -174,6 +174,35 @@ groupsRouter.post("/:groupId/members", requireAuth, requireGroupAccess, async (r
     res.status(201).json({ member, ...(tempPassword ? { tempPasswordNote: "New user created. Share a password reset/invite flow in production.", tempPassword } : {}) });
   } catch (err) { next(err); }
 });
+const updateMemberSchema = z.object({
+  roleId: z.string().optional().nullable(),
+  status: z.enum(["ACTIVE", "SUSPENDED", "EXITED"]).optional(),
+  memberNo: z.string().optional(),
+});
+
+groupsRouter.patch("/:groupId/members/:memberId", requireAuth, requireGroupAccess, async (req: AuthedRequest, res, next) => {
+  try {
+    if (!canManage(req)) return res.status(403).json({ error: "Insufficient permissions" });
+    const groupId = (req as any).groupId as string;
+    const memberId = String(req.params.memberId);
+    const data = updateMemberSchema.parse(req.body);
+    const existing = await prisma.groupMember.findFirst({ where: { id: memberId, groupId } });
+    if (!existing) return res.status(404).json({ error: "Member not found" });
+    const member = await prisma.groupMember.update({
+      where: { id: memberId },
+      data: {
+        ...(data.roleId !== undefined ? { roleId: data.roleId || null } : {}),
+        ...(data.status !== undefined ? { status: data.status } : {}),
+        ...(data.memberNo !== undefined ? { memberNo: data.memberNo.trim() || null } : {}),
+      },
+      include: { user: { select: { id: true, name: true, phone: true, email: true } }, role: { select: { id: true, name: true } } },
+    });
+    await prisma.auditLog.create({
+      data: { groupId, actorId: req.user!.id, action: "MEMBER_UPDATED", entityType: "GroupMember", entityId: member.id, metadata: JSON.stringify(data) },
+    });
+    res.json({ member });
+  } catch (err) { next(err); }
+});
 
 groupsRouter.get("/:groupId/funds", requireAuth, requireGroupAccess, async (req: AuthedRequest, res, next) => {
   try {
@@ -271,4 +300,5 @@ groupsRouter.post("/:groupId/funds", requireAuth, requireGroupAccess, async (req
     res.status(201).json({ fund });
   } catch (err) { next(err); }
 });
+
 
