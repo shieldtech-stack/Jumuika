@@ -1,4 +1,4 @@
-﻿import { Router } from "express";
+import { Router } from "express";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { prisma } from "../../lib/prisma.js";
@@ -178,6 +178,7 @@ const updateMemberSchema = z.object({
   roleId: z.string().optional().nullable(),
   status: z.enum(["ACTIVE", "SUSPENDED", "EXITED"]).optional(),
   memberNo: z.string().optional(),
+  reason: z.string().trim().min(3).max(300).optional(),
 });
 
 groupsRouter.patch("/:groupId/members/:memberId", requireAuth, requireGroupAccess, async (req: AuthedRequest, res, next) => {
@@ -186,19 +187,51 @@ groupsRouter.patch("/:groupId/members/:memberId", requireAuth, requireGroupAcces
     const groupId = (req as any).groupId as string;
     const memberId = String(req.params.memberId);
     const data = updateMemberSchema.parse(req.body);
-    const existing = await prisma.groupMember.findFirst({ where: { id: memberId, groupId } });
+    const existing = await prisma.groupMember.findFirst({ where: { id: memberId, groupId }, include: { role: { select: { name: true } } } });
     if (!existing) return res.status(404).json({ error: "Member not found" });
+
+    if (data.status && data.status !== existing.status) {
+      // Guard: require explicit reason for status changes (especially suspension/exit).
+      if (!data.reason || data.reason.trim().length < 3) {
+        return res.status(400).json({ error: "A reason is required when changing member status" });
+      }
+      // Guard: prevent suspending/exiting yourself via this endpoint.
+      if (existing.userId === req.user!.id && data.status !== "ACTIVE") {
+        return res.status(400).json({ error: "You cannot suspend or exit your own membership" });
+      }
+      // Guard: do not suspend/exit the last active manager.
+      if (data.status !== "ACTIVE") {
+        const managers = await prisma.groupMember.findMany({
+          where: { groupId, status: "ACTIVE", role: { name: { in: ["Admin", "Treasurer", "Chairperson", "Secretary", "Accountant"] } } },
+          select: { id: true },
+        });
+        const isManager = managers.some((m) => m.id === existing.id);
+        if (isManager && managers.length <= 1) {
+          return res.status(400).json({ error: "Cannot suspend/exit the last active group manager" });
+        }
+      }
+    }
+
     const member = await prisma.groupMember.update({
       where: { id: memberId },
       data: {
         ...(data.roleId !== undefined ? { roleId: data.roleId || null } : {}),
-        ...(data.status !== undefined ? { status: data.status } : {}),
         ...(data.memberNo !== undefined ? { memberNo: data.memberNo.trim() || null } : {}),
+        ...(data.status !== undefined ? { status: data.status } : {}),
+        ...(data.status !== undefined && data.status !== existing.status
+          ? { statusReason: data.reason!.trim(), statusChangedAt: new Date(), statusChangedById: req.user!.id }
+          : {}),
+        // Allow clearing/updating reason on non-status updates only when explicitly provided with status unchanged? no.
       },
       include: { user: { select: { id: true, name: true, phone: true, email: true } }, role: { select: { id: true, name: true } } },
     });
+
+    const action = data.status && data.status !== existing.status
+      ? (data.status === "SUSPENDED" ? "MEMBER_SUSPENDED" : data.status === "EXITED" ? "MEMBER_EXITED" : "MEMBER_REACTIVATED")
+      : "MEMBER_UPDATED";
+
     await prisma.auditLog.create({
-      data: { groupId, actorId: req.user!.id, action: "MEMBER_UPDATED", entityType: "GroupMember", entityId: member.id, metadata: JSON.stringify(data) },
+      data: { groupId, actorId: req.user!.id, action, entityType: "GroupMember", entityId: member.id, metadata: JSON.stringify({ ...data, previousStatus: existing.status }) },
     });
     res.json({ member });
   } catch (err) { next(err); }
@@ -300,5 +333,6 @@ groupsRouter.post("/:groupId/funds", requireAuth, requireGroupAccess, async (req
     res.status(201).json({ fund });
   } catch (err) { next(err); }
 });
+
 
 

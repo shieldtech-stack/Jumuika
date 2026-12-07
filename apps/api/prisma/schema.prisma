@@ -69,6 +69,9 @@ model GroupMember {
   roleId    String?
   memberNo  String?
   status    String   @default("ACTIVE") // ACTIVE, SUSPENDED, EXITED
+  statusReason String?
+  statusChangedAt DateTime?
+  statusChangedById String?
   joinedAt  DateTime @default(now())
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -281,3 +284,4 @@ model AuditLog {
   group Group? @relation(fields: [groupId], references: [id])
   actor User?  @relation("AuditActor", fields: [actorId], references: [id])
 }
+

@@ -213,6 +213,25 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
     } catch (e:any) { setError(e.message); }
   }
 
+  async function changeMemberStatus(member: any, nextStatus: 'ACTIVE' | 'SUSPENDED' | 'EXITED') {
+    const name = member.user?.name || 'this member';
+    const actionLabel = nextStatus === 'SUSPENDED' ? 'Suspend' : nextStatus === 'EXITED' ? 'Exit' : 'Reactivate';
+    const reason = window.prompt(`${actionLabel} ${name}: enter reason (required):`, member.statusReason || '');
+    if (reason === null) return; // cancelled
+    if (reason.trim().length < 3) { setError('A reason (min 3 characters) is required.'); return; }
+    const confirmMsg = nextStatus === 'SUSPENDED'
+      ? `Suspend ${name}? They will be marked SUSPENDED. Reason: ${reason.trim()}`
+      : nextStatus === 'EXITED'
+      ? `Mark ${name} as EXITED? This is a serious status change. Reason: ${reason.trim()}`
+      : `Reactivate ${name}? Reason: ${reason.trim()}`;
+    if (!window.confirm(confirmMsg)) return;
+    if (nextStatus !== 'ACTIVE') {
+      const confirmWord = nextStatus === 'SUSPENDED' ? 'SUSPEND' : 'EXIT';
+      const typed = window.prompt(`Type ${confirmWord} to confirm this action for ${name}:`);
+      if (typed !== confirmWord) { setError('Confirmation text did not match. Action cancelled.'); return; }
+    }
+    await updateMember(member.id, { status: nextStatus, reason: reason.trim() });
+  }
   async function saveGroupSettings(e: React.FormEvent) {
     e.preventDefault();
     if (!groupId) return;
@@ -732,11 +751,12 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                             <td className="py-2 pr-3">{m.role?.name || "Member"}</td>
                             <td className="py-2 pr-3"><span className={`text-xs px-2 py-1 rounded-full font-semibold ${m.status==='ACTIVE'?'bg-emerald-100 text-emerald-800':m.status==='SUSPENDED'?'bg-amber-100 text-amber-800':'bg-slate-200 text-slate-700'}`}>{m.status}</span></td>
                             <td className="py-2 pr-3">{canManage && m.user?.id !== user.id && (
-                              <div className="flex gap-1">
-                                {m.status !== 'ACTIVE' && <button onClick={()=>updateMember(m.id,{status:'ACTIVE'})} className="text-xs px-2 py-1 rounded border border-emerald-200 text-emerald-800">Activate</button>}
-                                {m.status === 'ACTIVE' && <button onClick={()=>updateMember(m.id,{status:'SUSPENDED'})} className="text-xs px-2 py-1 rounded border border-amber-200 text-amber-800">Suspend</button>}
+                              <div className="flex gap-1 flex-wrap">
+                                {m.status !== 'ACTIVE' && <button onClick={()=>changeMemberStatus(m,'ACTIVE')} className="text-xs px-2 py-1 rounded border border-emerald-200 text-emerald-800">Activate</button>}
+                                {m.status === 'ACTIVE' && <button onClick={()=>changeMemberStatus(m,'SUSPENDED')} className="text-xs px-2 py-1 rounded border border-amber-200 text-amber-800">Suspend</button>}
+                                {m.status !== 'EXITED' && <button onClick={()=>changeMemberStatus(m,'EXITED')} className="text-xs px-2 py-1 rounded border border-rose-200 text-rose-800">Exit</button>}
                               </div>
-                            )}</td>
+                            )}{m.statusReason && <div className="text-[11px] text-slate-400 mt-1 max-w-[220px]">Reason: {m.statusReason}</div>}</td>
                           </tr>
                         ))}
                         {members.length===0 && <tr><td className="py-3 text-slate-500" colSpan={6}>No members.</td></tr>}
@@ -788,6 +808,8 @@ function Card({ title, subtitle, children }: { title: string; subtitle?: string;
     </div>
   );
 }
+
+
 
 
 
