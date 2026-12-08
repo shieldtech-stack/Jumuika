@@ -1,4 +1,4 @@
-﻿import { Router } from "express";
+import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../../lib/prisma.js";
 import { requireAuth, requireGroupAccess, AuthedRequest, canManage, getMembership } from "../../middleware/auth.js";
@@ -171,6 +171,8 @@ contributionsRouter.post("/:groupId/contributions/manual", requireAuth, requireG
     ]);
     if (!plan) return res.status(400).json({ error: "Invalid contribution plan" });
     if (!member) return res.status(400).json({ error: "Invalid member" });
+    if (member.status !== "ACTIVE") return res.status(400).json({ error: "Member is not active. Reactivate the member before recording contributions." });
+    if (!plan.isActive) return res.status(400).json({ error: "Contribution plan is inactive" });
     if (!group) return res.status(404).json({ error: "Group not found" });
 
     const reference = (data.reference?.trim() || makeRef("MAN")).toUpperCase();

@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import type { User, Membership, Contribution, Obligation, Plan } from "../types";
 
@@ -122,6 +122,11 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
   async function submitManualPayment(e: React.FormEvent) {
     e.preventDefault();
     if (!groupId) return;
+    const selectedMember = members.find((m:any)=>m.id===payMemberId);
+    if (!selectedMember) { setError('Select an active member.'); return; }
+    if (selectedMember.status !== 'ACTIVE') { setError('Selected member is not active. Reactivate before recording contributions.'); return; }
+    const selectedPlan: any = plans.find((p:any)=>p.id===payPlanId);
+    if (selectedPlan && !selectedPlan.isActive) { setError('Selected contribution plan is inactive.'); return; }
     setSavingPayment(true); setError(null); setNotice(null);
     try {
       const res = await api<any>(`/api/groups/${groupId}/contributions/manual`, {
@@ -479,7 +484,8 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                           <label className="block text-sm">
                             <span className="text-slate-700">Member</span>
                             <select value={payMemberId} onChange={e=>setPayMemberId(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2">
-                              {members.map((m:any)=>(<option key={m.id} value={m.id}>{m.user?.name} ({m.memberNo || m.user?.phone})</option>))}
+                              <option value="">Select active member...</option>
+                              {members.filter((m:any)=>m.status === 'ACTIVE').map((m:any)=>(<option key={m.id} value={m.id}>{m.user?.name} ({m.memberNo || m.user?.phone})</option>))}
                             </select>
                           </label>
                           <label className="block text-sm">

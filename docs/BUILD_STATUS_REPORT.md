@@ -130,8 +130,17 @@ The project has a **working MVP foundation** for the blueprint’s most importan
 
 Implemented after the initial report (typechecked: API + web):
 
-- **Contribution plan configuration (engine UI gap):** plan create form now exposes purpose, mountType (FIXED/VARIABLE), graceDays, and penaltyAmount; plans show these fields and can be activated/deactivated.
-- **API:** PATCH /api/groups/:groupId/contribution-plans/:planId (manager-only, audited) for plan updates/activation.
-- **Member lifecycle (partial):** manager can suspend/activate a member from the UI; API PATCH /api/groups/:groupId/members/:memberId (status/roleId/memberNo, audited). Self-status change blocked in UI.
-- **Reports/exports:** CSV export endpoints for collections summary and member statement (/reports/collections/export, /reports/member-statement/export) with UI “Export CSV” buttons. Member-statement export respects self-vs-manager access.
-- **Still deferred/not built:** M-Pesa STK/PayBill integration (manual recording remains active), maker-checker approvals, period close, scheduled obligation/penalty engine, full PWA/offline, loans/savings/MGR/welfare workflows, PDF/Excel full report suite, 2FA/production hardening.
+- **Contribution plan configuration (engine UI gap):** plan create form now exposes purpose, amountType (FIXED/VARIABLE), graceDays, and penaltyAmount; plans show these fields and can be activated/deactivated.
+- **API:** `PATCH /api/groups/:groupId/contribution-plans/:planId` (manager-only, audited) for plan updates/activation.
+- **Member lifecycle (partial):** manager can suspend/activate/exit a member from the UI; API `PATCH /api/groups/:groupId/members/:memberId` (status/roleId/memberNo, audited). Self-status change blocked in UI/API.
+- **Reports/exports:** CSV export endpoints for collections summary and member statement (`/reports/collections/export`, `/reports/member-statement/export`) with UI "Export CSV" buttons. Member-statement export respects self-vs-manager access.
+
+## 9. Progress Update (2026-12-08)
+
+Implemented (typechecked: API + web):
+
+- **Member suspension guard (accidental-action protection):** UI now requires a reason (min 3 chars), a confirm dialog, and a typed confirmation (`SUSPEND`/`EXIT`) before suspending/exiting a member. Reactivation also requires a reason.
+- **Suspension reason exposed:** `GroupMember` now stores `statusReason`, `statusChangedAt`, `statusChangedById` (schema synced to dev DB). API requires reason on any member status change and stores/returns it; UI displays the reason in the Members table.
+- **Server-side safeguards:** cannot suspend/exit own membership; cannot suspend/exit the last active manager; manager-only access enforced; status changes audited as `MEMBER_SUSPENDED` / `MEMBER_EXITED` / `MEMBER_REACTIVATED` with previous status + reason metadata.
+- **Operational enforcement:** group access middleware blocks non-ACTIVE members; obligation generation targets ACTIVE members only; manual contribution recording now rejects non-ACTIVE members and inactive plans (API + UI guard); manual-recording UI only lists active members.
+- **Still deferred/not built:** M-Pesa STK/PayBill integration (manual recording remains active), maker-checker approvals, period close, scheduled obligation/penalty engine, full PWA/offline, loans/savings/MGR/welfare workflows, PDF/Excel full report suite, 2FA/production hardening, invitations/member profile/exit settlement workflows.
