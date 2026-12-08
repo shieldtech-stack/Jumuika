@@ -73,6 +73,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
   const [settingsName, setSettingsName] = useState("");
   const [settingsLocation, setSettingsLocation] = useState("");
   const [settingsPaybill, setSettingsPaybill] = useState("");
+  const [settingsBooksClosedThrough, setSettingsBooksClosedThrough] = useState("");
   const [savingSettings, setSavingSettings] = useState(false);
 
   const activeMembership = useMemo(() => memberships.find(m => m.groupId === groupId) || memberships[0], [memberships, groupId]);
@@ -257,7 +258,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
     if (!groupId) return;
     setSavingSettings(true); setError(null); setNotice(null);
     try {
-      await api<any>(`/api/groups/${groupId}`, { method: 'PATCH', body: JSON.stringify({ name: settingsName || undefined, location: settingsLocation || undefined, paybill: settingsPaybill || undefined }) });
+      await api<any>(`/api/groups/${groupId}`, { method: 'PATCH', body: JSON.stringify({ name: settingsName || undefined, location: settingsLocation || undefined, paybill: settingsPaybill || undefined, booksClosedThrough: settingsBooksClosedThrough || null }) });
       setNotice('Group settings saved.');
       await loadAll(); await refreshMe();
     } catch (e:any) { setError(e.message); } finally { setSavingSettings(false); }
@@ -375,6 +376,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
       setSettingsName(group.name || "");
       setSettingsLocation(group.location || "");
       setSettingsPaybill(group.paybill || "");
+      setSettingsBooksClosedThrough(group.booksClosedThrough ? String(group.booksClosedThrough).slice(0,10) : "");
     }
   }, [group?.id]);
 
@@ -731,9 +733,15 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                     <label className="block text-sm"><span className="text-slate-700">Group name</span><input value={settingsName} onChange={e=>setSettingsName(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
                     <label className="block text-sm"><span className="text-slate-700">Location</span><input value={settingsLocation} onChange={e=>setSettingsLocation(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
                     <label className="block text-sm"><span className="text-slate-700">PayBill / Till / account ref</span><input value={settingsPaybill} onChange={e=>setSettingsPaybill(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
-                    <div className="flex items-end"><button disabled={savingSettings || !canManage} className="px-4 py-2.5 rounded-xl bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-60">{savingSettings?'Saving...':'Save settings'}</button></div>
+                    <label className="block text-sm">
+                      <span className="text-slate-700">Books closed through (optional)</span>
+                      <input type="date" value={settingsBooksClosedThrough} onChange={e=>setSettingsBooksClosedThrough(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" />
+                      <div className="text-[11px] text-slate-500 mt-1">Blocks new postings/reversals on or before this date. Leave blank to reopen.</div>
+                    </label>
+                    <div className="flex items-end sm:col-span-2"><button disabled={savingSettings || !canManage} className="px-4 py-2.5 rounded-xl bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-60">{savingSettings?'Saving...':'Save settings'}</button></div>
                   </form>
                   {!canManage && <p className="text-xs text-slate-500 mt-2">Only managers can change settings.</p>}
+                  {group?.booksClosedThrough && <p className="text-xs text-amber-700 mt-2">Books currently closed through {String(group.booksClosedThrough).slice(0,10)}.</p>}
                 </Card>
 
                 <Card title="Activity modules" subtitle="Enable the activities this group uses (configurable platform).">

@@ -23,6 +23,12 @@ export async function postJournalEntry(tx: Tx, args: {
   lines: JournalLineInput[];
 }) {
   if (args.lines.length < 2) throw new Error("Journal entry must have at least 2 lines");
+
+  const group = await tx.group.findUnique({ where: { id: args.groupId }, select: { booksClosedThrough: true } });
+  if (group?.booksClosedThrough && args.date <= group.booksClosedThrough) {
+    throw new Error(`Books are closed through ${group.booksClosedThrough.toISOString().slice(0, 10)}. Cannot post entries on or before this date.`);
+  }
+
   let totalDebit = 0;
   let totalCredit = 0;
   for (const l of args.lines) {

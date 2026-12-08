@@ -1,0 +1,18 @@
+﻿{
+  "name": "Jumuika",
+  "short_name": "Jumuika",
+  "description": "Group management and finance platform for Kenyan groups and SACCOs.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#059669",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

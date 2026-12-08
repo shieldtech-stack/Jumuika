@@ -292,6 +292,7 @@ const updateGroupSchema = z.object({
   registrationType: z.string().optional().nullable(),
   paybill: z.string().optional().nullable(),
   accountPrefix: z.string().optional().nullable(),
+  booksClosedThrough: z.string().optional().nullable(), // ISO date (YYYY-MM-DD) or null to reopen
 });
 
 groupsRouter.patch("/:groupId", requireAuth, requireGroupAccess, async (req: AuthedRequest, res, next) => {
@@ -299,6 +300,19 @@ groupsRouter.patch("/:groupId", requireAuth, requireGroupAccess, async (req: Aut
     if (!canManage(req)) return res.status(403).json({ error: "Insufficient permissions" });
     const groupId = (req as any).groupId as string;
     const data = updateGroupSchema.parse(req.body);
+
+    let booksClosedThrough: Date | null | undefined = undefined;
+    if (data.booksClosedThrough !== undefined) {
+      if (data.booksClosedThrough === null || data.booksClosedThrough === "") {
+        booksClosedThrough = null;
+      } else {
+        const d = new Date(data.booksClosedThrough);
+        if (Number.isNaN(d.getTime())) return res.status(400).json({ error: "Invalid booksClosedThrough date" });
+        d.setHours(23, 59, 59, 999);
+        booksClosedThrough = d;
+      }
+    }
+
     const group = await prisma.group.update({
       where: { id: groupId },
       data: {
@@ -307,9 +321,10 @@ groupsRouter.patch("/:groupId", requireAuth, requireGroupAccess, async (req: Aut
         ...(data.registrationType !== undefined ? { registrationType: data.registrationType?.trim() || null } : {}),
         ...(data.paybill !== undefined ? { paybill: data.paybill?.trim() || null } : {}),
         ...(data.accountPrefix !== undefined ? { accountPrefix: data.accountPrefix?.trim() || null } : {}),
+        ...(booksClosedThrough !== undefined ? { booksClosedThrough } : {}),
       },
     });
-    await prisma.auditLog.create({ data: { groupId, actorId: req.user!.id, action: "GROUP_UPDATED", entityType: "Group", entityId: groupId, metadata: JSON.stringify(data) } });
+    await prisma.auditLog.create({ data: { groupId, actorId: req.user!.id, action: "GROUP_UPDATED", entityType: "Group", entityId: groupId, metadata: JSON.stringify({ ...data, booksClosedThrough: booksClosedThrough ?? undefined }) } });
     res.json({ group });
   } catch (err) { next(err); }
 });

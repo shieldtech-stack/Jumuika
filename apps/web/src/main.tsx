@@ -11,3 +11,13 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     </BrowserRouter>
   </React.StrictMode>
 );
+
+
+const isProd = Boolean((import.meta as any).env?.PROD);
+if ('serviceWorker' in navigator && isProd) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {
+      // ignore SW registration errors (PWA still works as normal web app)
+    });
+  });
+}

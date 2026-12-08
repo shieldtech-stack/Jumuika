@@ -162,6 +162,7 @@ contributionsRouter.post("/:groupId/contributions/manual", requireAuth, requireG
     const groupId = (req as any).groupId as string;
     const data = manualContributionSchema.parse(req.body);
     const occurredAt = data.occurredAt ? new Date(data.occurredAt) : new Date();
+    if (Number.isNaN(occurredAt.getTime())) return res.status(400).json({ error: "Invalid occurredAt date" });
     const periodLabel = data.periodLabel || currentPeriod(occurredAt);
 
     const [plan, member, group] = await Promise.all([
@@ -174,6 +175,9 @@ contributionsRouter.post("/:groupId/contributions/manual", requireAuth, requireG
     if (member.status !== "ACTIVE") return res.status(400).json({ error: "Member is not active. Reactivate the member before recording contributions." });
     if (!plan.isActive) return res.status(400).json({ error: "Contribution plan is inactive" });
     if (!group) return res.status(404).json({ error: "Group not found" });
+    if (group.booksClosedThrough && occurredAt <= group.booksClosedThrough) {
+      return res.status(400).json({ error: `Books are closed through ${group.booksClosedThrough.toISOString().slice(0, 10)}. Choose a later date.` });
+    }
 
     const reference = (data.reference?.trim() || makeRef("MAN")).toUpperCase();
     const existingRef = await prisma.paymentTransaction.findUnique({ where: { groupId_reference: { groupId, reference } } });
@@ -313,10 +317,15 @@ contributionsRouter.post("/:groupId/contributions/:contributionId/reverse", requ
     const existingReversal = await prisma.journalEntry.findUnique({ where: { reversalOfId: originalEntry.id } });
     if (existingReversal) return res.status(409).json({ error: "Journal entry already reversed" });
 
+    const now = new Date();
+    const group = await prisma.group.findUnique({ where: { id: groupId }, select: { booksClosedThrough: true } });
+    if (group?.booksClosedThrough && now <= group.booksClosedThrough) {
+      return res.status(400).json({ error: `Books are closed through ${group.booksClosedThrough.toISOString().slice(0, 10)}. Reopen books before reversing this entry.` });
+    }
+
     const result = await prisma.$transaction(async (tx) => {
       const entryCount = await tx.journalEntry.count({ where: { groupId } });
       const entryNo = `JE-${String(entryCount + 1).padStart(4, "0")}`;
-      const now = new Date();
 
       // Create reversing journal entry (swap debits/credits)
       const reversal = await tx.journalEntry.create({
