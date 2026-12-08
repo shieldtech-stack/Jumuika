@@ -1,6 +1,6 @@
 ﻿# Jumuika — Build Status Report (vs Product Blueprint)
 
-**Date:** 2026-12-06  
+**Date:** 2026-12-08  
 **Workspace:** `C:\Users\Administrator\Desktop\Jumuika`  
 **Sources reviewed:** `docs/Jumuika_Product_Blueprint.md` (blueprint), `docs/jumuika_kenyan_group_management_finance_pwa.html` (prototype), `apps/api` (API), `apps/web` (web app), `README.md`
 
@@ -14,7 +14,7 @@ What is working now is a **single vertical slice** for group setup and contribut
 - Contribution plans, period obligations, manual contribution recording, immutable journal postings, and manager-only reversals.
 - Dashboard, collections/member statement reports, audit log, and a basic web UI.
 
-What is **not** built yet (intentionally or pending): M-Pesa STK/PayBill integration (deferred by instruction; manual recording is active), full PWA/offline sync, full RBAC/approvals, savings/loans/MGR/welfare workflow modules, documents/meetings/notifications, exports, super-admin/subscriptions, production infrastructure/compliance hardening.
+What is **not** built yet (intentionally or pending): M-Pesa STK/PayBill integration (deferred by instruction; manual recording is active), full PWA/offline sync, full RBAC/approvals/maker-checker, savings/loans/MGR/welfare workflow modules, meetings/notifications/documents, PDF/Excel report suite, super-admin/subscriptions, and production infrastructure/compliance hardening.
 
 ## 2. What Was Built (Evidence)
 
@@ -58,17 +58,17 @@ Legend: **Built** = implemented in MVP; **Partial** = some foundation exists; **
 | 1. Product overview (multi-tenant configurable PWA) | Partial | Multi-group data model/UI, configurable plans/activities/funds, web app shell. | Not a full PWA (no manifest/service worker/offline sync). Not all group types/workflows supported. |
 | 2. Core principles | Partial | One platform/multi-group; configurable plans; members can belong to multiple groups (model + UI); manual payments recorded; server-side posting. | Full audit/approvals/reconciliation/payments integration incomplete. |
 | 3.1 Group registration/configuration | Partial | Create group, bootstrap defaults, edit settings, toggle activities, create funds. | No full onboarding wizard, no invite workflow, no subscription/plan gating, limited settings. |
-| 3.2 Member management | Partial | Add/list members, member numbers, roles, active status in schema. | No invitations/applications/approval, suspension/exit/death workflows, profile/beneficiary/next-of-kin, category changes, exit settlement. |
+| 3.2 Member management | Partial | Add/list members, member numbers, role assignment, active/suspended/exited status, suspension reason/timestamp/audit, manager guards (no self-suspend/exit, no last-manager demotion/suspension). | No invitations/applications/approval, death workflows, profile/beneficiary/next-of-kin, category changes, exit settlement. |
 | 3.3 Roles & permissions | Partial | Roles per group; manager check for sensitive actions; group access middleware. | Permissions not fully enforced by permission keys; no configurable permission UI; no maker-checker; no 2FA. |
 | 3.4 Configurable contributions | Partial | `ContributionPlan` supports amount type/frequency/due day/grace/penalty/mandatory/fund/date fields; API create/list; UI creates basic plans. | UI does not expose full rule set (grace/penalty/variable/one-time/event/start-end/eligible categories/approval rules). No penalty engine/scheduling. |
 | 3.5 Savings management | Not built | Savings fund/account concepts exist in bootstrap/ledger. | No savings accounts/products, deposits/withdrawals workflow, locked savings/shares/interest. |
 | 3.6 Table banking/loans | Not built | Loans activity toggle + loan accounts placeholders in chart. | No loan products/applications/guarantors/approvals/disbursement/schedules/repayments/arrears. |
 | 3.7 Merry-go-round | Not built | Activity toggle only. | No cycles/rosters/payouts/missed-payment rules. |
 | 3.8 Welfare/funeral | Not built | Welfare fund/account and activity toggle. | No welfare schemes/events/benefits/eligibility/payout workflows. |
-| 3.9 Financial accounting/ledger | **Built (MVP slice)** | Chart of accounts per group; double-entry `JournalEntry`/`JournalLine`; balanced posting validation; immutable posting; reversal entries; trial balance endpoint; fund balances derived from ledger. | No period close, no full general ledger UI, no bank reconciliation, no maker-checker posting controls, no automated adjustments. |
+| 3.9 Financial accounting/ledger | **Built (MVP slice)** | Chart of accounts per group; double-entry `JournalEntry`/`JournalLine`; balanced posting validation; immutable posting; reversal entries; trial balance endpoint + CSV export + UI table; fund balances derived from ledger. | No period close, no bank reconciliation, no maker-checker posting controls, no automated adjustments. |
 | 3.10 Payments & reconciliation | Partial | `PaymentTransaction` model; manual channels (cash/M-Pesa manual/bank/Airtel manual); unique group reference; contribution records linked to payment+journal. | **M-Pesa STK/PayBill/Airtel API integration not built (future add-on per instruction)**. No callbacks, idempotent provider processing, matching queue, reconciliation UI, or provider monitoring. |
 | 3.11 Meetings & communication | Not built | — | No meetings/attendance/announcements/SMS/push/email. |
-| 3.12 Documents & reports | Partial | Reports: collections summary, member statement, audit logs. | No documents module, no PDF/Excel exports, no full report set (cashflow/balance sheet/arrears/MGR/welfare/etc.), limited as-at-date support. |
+| 3.12 Documents & reports | Partial | Reports: collections summary, arrears, member statement (self/manager-selected), audit logs, trial balance; CSV exports for collections/arrears/member statement/trial balance. | No documents module, no PDF/Excel exports, no full report set (cashflow/balance sheet/MGR/welfare/etc.), limited as-at-date support. |
 | 3.13 Platform subscriptions | Not built | — | No plans/billing/entitlements. |
 | 3.14 Platform super-admin | Not built | — | No tenant admin console/monitoring/support/analytics. |
 | 4. Contribution engine separation | **Built (core path)** | `ContributionPlan` -> `ContributionObligation` -> `Contribution/PaymentTransaction` -> `JournalEntry/JournalLine` implemented. | Not all rule dimensions enforced; no automated schedule engine/penalties. |
@@ -76,12 +76,12 @@ Legend: **Built** = implemented in MVP; **Partial** = some foundation exists; **
 | 6. Financial architecture controls | Partial | Balanced postings; references; immutable journal rows; reversal (no delete) for contributions; audit log; tenant-scoped records. | No maker-checker, no period close, no bank/M-Pesa reconciliation, no formal reversal entity workflow beyond contribution reversal, limited audit coverage. |
 | 7. Member/group admin lifecycle | Partial | Create group/member, roles, member number. | Missing most lifecycle and profile fields required by blueprint. |
 | 8. Roles/permissions | Partial | Basic roles seeded; manager gating. | No fine-grained permission enforcement/UI; no auditor/platform-admin separation in practice. |
-| 9. Application interfaces | Partial | Member/admin-like combined shell based on role; group switcher; key contribution/ledger/report/settings screens. | Not the full member/admin/super-admin IA from blueprint; many screens missing. |
+| 9. Application interfaces | Partial | Member/admin-like combined shell based on role; group switcher; dashboard/contributions/ledger/members/reports/settings screens. | Not the full member/admin/super-admin IA from blueprint; many screens missing. |
 | 10. Kenyan payment integration | Not built (deferred) | Manual recording channels; data model ready for integration fields. | No Daraja/STK/PayBill callbacks, no provider reconciliation, no Airtel/bank integrations. |
 | 11. Technical architecture | Partial | React+TS+Vite web; Node/TS API; Prisma; modular routers. | No NestJS, no PostgreSQL in runtime, no Redis/BullMQ, no S3 storage, no push/SMS/email, no monitoring stack, no production deployment setup. |
 | 11. PWA requirements | Not built | Theme color only. | No manifest, service worker, install/offline cache, background sync, push. |
 | 12. Database entities | Partial | 15 core entities implemented. | Many blueprint entities missing (savings accounts, loan models, MGR, welfare, meetings, attendance, notifications, documents, approvals, subscriptions, etc.). |
-| 13. Reports & financial intelligence | Partial | Collections summary, member statement, audit log, trial balance API. | Missing most required reports and PDF/Excel export; as-at-date reporting limited. |
+| 13. Reports & financial intelligence | Partial | Collections summary, arrears, member statement, audit log, trial balance (API/UI/CSV). | Missing most required reports and PDF/Excel export; as-at-date reporting limited. |
 | 14. Security/trust/compliance | Partial | JWT auth, password hashing, group-access checks, basic role gating, audit logs, Zod validation. | No 2FA, no encryption-at-rest controls, no rate limiting/lockout, no maker-checker, no backup/DR, no suspicious-tx monitoring, no ODPC/regulatory workflows, no data export/closure flows. |
 | 15. Business model | Not built | — | No subscription/billing implementation. |
 | 16. Roadmap / 17. Pilot readiness | Partial | Phase 1/2 foundation started. | Not pilot-ready for real money operations or full multi-activity groups. |
@@ -146,4 +146,6 @@ Implemented (typechecked: API + web):
 - **Operational enforcement:** group access middleware blocks non-ACTIVE members; obligation generation targets ACTIVE members only; manual contribution recording now rejects non-ACTIVE members and inactive plans (API + UI guard); manual-recording UI only lists active members.
 - **Member statement (manager view):** managers can select any member and view/export that member's statement (self-view remains default for non-managers). Export filename includes member identity.
 - **Member admin UX:** active-only member/plan selection in manual recording, role can be changed inline in Members table, and suspension metadata (reason/date) is visible.
+- **Ledger visibility:** trial balance endpoint now has CSV export (`/api/groups/:groupId/trial-balance/export`) and the Ledger tab shows a trial-balance summary/table with export.
+- **Reports depth:** added arrears report/API + CSV export (`/api/groups/:groupId/reports/arrears`, `/export`) and surfaced arrears table in Reports tab.
 - **Still deferred/not built:** M-Pesa STK/PayBill integration (manual recording remains active), maker-checker approvals, period close, scheduled obligation/penalty engine, full PWA/offline, loans/savings/MGR/welfare workflows, PDF/Excel full report suite, 2FA/production hardening, invitations/member profile/exit settlement workflows.

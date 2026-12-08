@@ -19,8 +19,10 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
   const [contributions, setContributions] = useState<Contribution[]>([]);
   const [members, setMembers] = useState<any[]>([]);
   const [journal, setJournal] = useState<any[]>([]);
+  const [trialBalance, setTrialBalance] = useState<any>(null);
   const [showMineOnly, setShowMineOnly] = useState(false);
   const [collections, setCollections] = useState<any>(null);
+  const [arrears, setArrears] = useState<any>(null);
   const [statement, setStatement] = useState<any>(null);
   const [statementMemberId, setStatementMemberId] = useState<string>('');
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
@@ -86,7 +88,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
       const stmtPath = statementMemberId
         ? `/api/groups/${groupId}/reports/member-statement?memberId=${encodeURIComponent(statementMemberId)}`
         : `/api/groups/${groupId}/reports/member-statement`;
-      const [d, p, o, c, m, j, f, r, col, st, al] = await Promise.all([
+      const [d, p, o, c, m, j, f, r, col, ar, st, al] = await Promise.all([
         api<any>(`/api/groups/${groupId}/dashboard`),
         api<any>(`/api/groups/${groupId}/contribution-plans`),
         api<any>(`/api/groups/${groupId}/obligations`),
@@ -96,6 +98,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
         api<any>(`/api/groups/${groupId}/funds`),
         api<any>(`/api/groups/${groupId}/roles`),
         api<any>(`/api/groups/${groupId}/reports/collections`),
+        api<any>(`/api/groups/${groupId}/reports/arrears`),
         api<any>(stmtPath),
         api<any>(`/api/groups/${groupId}/audit-logs`),
       ]);
@@ -108,6 +111,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
       setFunds(f.funds || []);
       setRoles(r.roles || []);
       setCollections(col || null);
+      setArrears(ar || null);
       setStatement(st || null);
       setAuditLogs(al.logs || []);
       const firstActivePlan = (p.plans || []).find((x:any)=>x.isActive);
@@ -124,6 +128,11 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
   }
 
   useEffect(() => { loadAll(); /* eslint-disable-next-line */ }, [groupId, statementMemberId]);
+
+  useEffect(() => {
+    if (!groupId || tab !== 'ledger') return;
+    api<any>(`/api/groups/${groupId}/trial-balance`).then(setTrialBalance).catch(() => {});
+  }, [groupId, tab, journal.length]);
 
   async function submitManualPayment(e: React.FormEvent) {
     e.preventDefault();
@@ -263,6 +272,38 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
       const st = await api<any>(path);
       setStatement(st || null);
     } catch (e: any) { setError(e.message); }
+  }
+
+  function exportTrialBalanceCsv() {
+    if (!groupId) return;
+    const token = localStorage.getItem('jumuika_token');
+    fetch(`/api/groups/${groupId}/trial-balance/export`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+      .then(async (r) => {
+        if (!r.ok) throw new Error('Export failed');
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `trial-balance-${groupId}.csv`;
+        document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      })
+      .catch((e:any) => setError(e.message || 'Export failed'));
+  }
+
+  function exportArrearsCsv() {
+    if (!groupId) return;
+    const token = localStorage.getItem('jumuika_token');
+    fetch(`/api/groups/${groupId}/reports/arrears/export`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+      .then(async (r) => {
+        if (!r.ok) throw new Error('Export failed');
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `arrears-${dashboard?.period || 'period'}.csv`;
+        document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      })
+      .catch((e:any) => setError(e.message || 'Export failed'));
   }
 
   function exportCsv(kind: 'collections' | 'statement') {
@@ -622,36 +663,66 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
             )}
 
             {tab === "ledger" && (
-              <Card title="Journal entries (double-entry)" subtitle="Every confirmed contribution posts a balanced debit/credit entry. Immutable history (reversals, not deletes).">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Date</th><th className="py-2 pr-3">Entry</th><th className="py-2 pr-3">Description</th><th className="py-2 pr-3">Debit</th><th className="py-2 pr-3">Credit</th><th className="py-2 pr-3">Amount</th><th className="py-2 pr-3">Status</th></tr></thead>
-                    <tbody>
-                      {journal.map((e:any) => {
-                        const debit = e.lines?.find((l:any)=>l.debit>0);
-                        const credit = e.lines?.find((l:any)=>l.credit>0);
-                        return (
-                          <tr key={e.id} className="border-b last:border-0 align-top">
-                            <td className="py-2 pr-3 whitespace-nowrap">{new Date(e.date).toLocaleDateString()}</td>
-                            <td className="py-2 pr-3 font-medium text-slate-800">{e.entryNo}</td>
-                            <td className="py-2 pr-3">
-                              <div>{e.description}</div>
-                              <div className="text-xs text-slate-500">Source: {e.sourceType}{e.contribution?.reference ? ` â€¢ ${e.contribution.reference}` : ""}</div>
-                            </td>
-                            <td className="py-2 pr-3 text-xs">{debit?.account?.code} {debit?.account?.name}</td>
-                            <td className="py-2 pr-3 text-xs">{credit?.account?.code} {credit?.account?.name}</td>
-                            <td className="py-2 pr-3 font-semibold">{fmtKsh(debit?.debit || credit?.credit || 0)}</td>
-                            <td className="py-2 pr-3"><span className={`text-xs px-2 py-1 rounded-full font-semibold ${e.status==='POSTED'?'bg-emerald-100 text-emerald-800':'bg-rose-100 text-rose-800'}`}>{e.status}</span></td>
+              <div className="space-y-5">
+                <Card title="Trial balance" subtitle="Ledger-derived balances by account (should balance).">
+                  <div className="mb-3 flex items-center gap-2 flex-wrap">
+                    <button onClick={exportTrialBalanceCsv} className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-50">Export CSV</button>
+                    <span className={`text-xs px-2 py-1 rounded-full font-semibold ${trialBalance?.balanced ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                      {trialBalance?.balanced ? 'Balanced' : 'Not balanced'}
+                    </span>
+                    <span className="text-xs text-slate-500">Debits: {fmtKsh(trialBalance?.totals?.debit || 0)} | Credits: {fmtKsh(trialBalance?.totals?.credit || 0)}</span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Code</th><th className="py-2 pr-3">Account</th><th className="py-2 pr-3">Type</th><th className="py-2 pr-3">Fund</th><th className="py-2 pr-3">Debit</th><th className="py-2 pr-3">Credit</th><th className="py-2 pr-3">Balance</th></tr></thead>
+                      <tbody>
+                        {(trialBalance?.rows || []).map((r:any) => (
+                          <tr key={r.accountId} className="border-b last:border-0">
+                            <td className="py-2 pr-3 font-mono text-xs">{r.code}</td>
+                            <td className="py-2 pr-3">{r.name}</td>
+                            <td className="py-2 pr-3 text-xs text-slate-500">{r.type}</td>
+                            <td className="py-2 pr-3 text-xs text-slate-500">{r.fund || '-'}</td>
+                            <td className="py-2 pr-3">{r.debit ? fmtKsh(r.debit) : '-'}</td>
+                            <td className="py-2 pr-3">{r.credit ? fmtKsh(r.credit) : '-'}</td>
+                            <td className="py-2 pr-3 font-medium">{fmtKsh(r.balance)}</td>
                           </tr>
-                        );
-                      })}
-                      {journal.length===0 && <tr><td className="py-3 text-slate-500" colSpan={7}>No journal entries yet.</td></tr>}
-                    </tbody>
-                  </table>
-                </div>
-              </Card>
-            )}
+                        ))}
+                        {(!trialBalance?.rows || trialBalance.rows.length===0) && <tr><td className="py-3 text-slate-500" colSpan={7}>No ledger accounts.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
 
+                <Card title="Journal entries (double-entry)" subtitle="Every confirmed contribution posts a balanced debit/credit entry. Immutable history (reversals, not deletes).">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Date</th><th className="py-2 pr-3">Entry</th><th className="py-2 pr-3">Description</th><th className="py-2 pr-3">Debit</th><th className="py-2 pr-3">Credit</th><th className="py-2 pr-3">Amount</th><th className="py-2 pr-3">Status</th></tr></thead>
+                      <tbody>
+                        {journal.map((e:any) => {
+                          const debit = e.lines?.find((l:any)=>l.debit>0);
+                          const credit = e.lines?.find((l:any)=>l.credit>0);
+                          return (
+                            <tr key={e.id} className="border-b last:border-0 align-top">
+                              <td className="py-2 pr-3 whitespace-nowrap">{new Date(e.date).toLocaleDateString()}</td>
+                              <td className="py-2 pr-3 font-medium text-slate-800">{e.entryNo}</td>
+                              <td className="py-2 pr-3">
+                                <div>{e.description}</div>
+                                <div className="text-xs text-slate-500">Source: {e.sourceType}{e.contribution?.reference ? ` ? ${e.contribution.reference}` : ""}</div>
+                              </td>
+                              <td className="py-2 pr-3 text-xs">{debit?.account?.code} {debit?.account?.name}</td>
+                              <td className="py-2 pr-3 text-xs">{credit?.account?.code} {credit?.account?.name}</td>
+                              <td className="py-2 pr-3 font-semibold">{fmtKsh(debit?.debit || credit?.credit || 0)}</td>
+                              <td className="py-2 pr-3"><span className={`text-xs px-2 py-1 rounded-full font-semibold ${e.status==='POSTED'?'bg-emerald-100 text-emerald-800':'bg-rose-100 text-rose-800'}`}>{e.status}</span></td>
+                            </tr>
+                          );
+                        })}
+                        {journal.length===0 && <tr><td className="py-3 text-slate-500" colSpan={7}>No journal entries yet.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+              </div>
+            )}
 
             {tab === "settings" && (
               <div className="space-y-5">
@@ -728,6 +799,32 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                   </div>
                 </Card>
 
+
+
+                <Card title="Arrears (period)" subtitle={`Members with outstanding obligations for ${arrears?.period || dashboard?.period || '-'}`}>
+                  <div className="mb-3 flex gap-2 items-center">
+                    <button onClick={exportArrearsCsv} className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-50">Export CSV</button>
+                    <span className="text-xs text-slate-500">{arrears?.totals?.members || 0} member(s) ? Outstanding {fmtKsh(arrears?.totals?.outstanding || 0)}</span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Member</th><th className="py-2 pr-3">Phone</th><th className="py-2 pr-3">Due</th><th className="py-2 pr-3">Paid</th><th className="py-2 pr-3">Outstanding</th><th className="py-2 pr-3">Items</th></tr></thead>
+                      <tbody>
+                        {(arrears?.rows || []).map((r:any)=> (
+                          <tr key={r.memberId} className="border-b last:border-0">
+                            <td className="py-2 pr-3">{r.memberName}{r.memberNo ? <span className="text-xs text-slate-400"> ({r.memberNo})</span> : null}</td>
+                            <td className="py-2 pr-3 text-xs text-slate-500">{r.phone || '-'}</td>
+                            <td className="py-2 pr-3">{fmtKsh(r.due)}</td>
+                            <td className="py-2 pr-3">{fmtKsh(r.paid)}</td>
+                            <td className="py-2 pr-3 font-medium text-amber-800">{fmtKsh(r.outstanding)}</td>
+                            <td className="py-2 pr-3">{r.overdueCount}/{r.obligationCount}</td>
+                          </tr>
+                        ))}
+                        {(!arrears?.rows || arrears.rows.length===0) && <tr><td className="py-3 text-slate-500" colSpan={6}>No arrears for this period.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
                 <Card title="Member statement" subtitle={statement?.member ? `${statement.member.user?.name} (${statement.member.memberNo || 'No member no'})` : 'Statement'}>
                   <div className="mb-3 flex flex-wrap gap-2 items-center">
                     {canManage && (

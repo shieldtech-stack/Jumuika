@@ -156,3 +156,67 @@ reportsRouter.get("/:groupId/reports/member-statement/export", requireAuth, requ
   } catch (err) { next(err); }
 });
 
+reportsRouter.get("/:groupId/reports/arrears", requireAuth, requireGroupAccess, async (req, res, next) => {
+  try {
+    const groupId = (req as any).groupId as string;
+    const period = (req.query.period as string) || currentPeriod();
+    const obligations = await prisma.contributionObligation.findMany({
+      where: { groupId, periodLabel: period },
+      include: {
+        plan: { select: { name: true } },
+        member: { include: { user: { select: { id: true, name: true, phone: true } } } },
+      },
+    });
+    const byMember = new Map<string, any>();
+    for (const o of obligations) {
+      const outstanding = Math.max(0, o.amountDue - o.amountPaid);
+      const key = o.memberId;
+      const existing = byMember.get(key) || {
+        memberId: o.memberId,
+        memberName: o.member?.user?.name || "Unknown",
+        memberNo: o.member?.memberNo || "",
+        phone: o.member?.user?.phone || "",
+        due: 0, paid: 0, outstanding: 0, obligationCount: 0, overdueCount: 0,
+      };
+      existing.due += o.amountDue;
+      existing.paid += o.amountPaid;
+      existing.outstanding += outstanding;
+      existing.obligationCount += 1;
+      if (outstanding > 0) existing.overdueCount += 1;
+      byMember.set(key, existing);
+    }
+    const rows = Array.from(byMember.values())
+      .filter((r) => r.outstanding > 0)
+      .sort((a, b) => b.outstanding - a.outstanding || a.memberName.localeCompare(b.memberName));
+    const totals = rows.reduce((t, r) => ({
+      due: t.due + r.due, paid: t.paid + r.paid, outstanding: t.outstanding + r.outstanding,
+      members: t.members + 1,
+    }), { due: 0, paid: 0, outstanding: 0, members: 0 });
+    res.json({ period, totals, rows });
+  } catch (err) { next(err); }
+});
+
+reportsRouter.get("/:groupId/reports/arrears/export", requireAuth, requireGroupAccess, async (req, res, next) => {
+  try {
+    const groupId = (req as any).groupId as string;
+    const period = (req.query.period as string) || currentPeriod();
+    const obligations = await prisma.contributionObligation.findMany({
+      where: { groupId, periodLabel: period },
+      include: { member: { include: { user: { select: { name: true, phone: true } } } } },
+    });
+    const byMember = new Map<string, any>();
+    for (const o of obligations) {
+      const outstanding = Math.max(0, o.amountDue - o.amountPaid);
+      const key = o.memberId;
+      const existing = byMember.get(key) || { period, memberName: o.member?.user?.name || "Unknown", memberNo: o.member?.memberNo || "", phone: o.member?.user?.phone || "", due: 0, paid: 0, outstanding: 0, overdueItems: 0 };
+      existing.due += o.amountDue; existing.paid += o.amountPaid; existing.outstanding += outstanding; if (outstanding > 0) existing.overdueItems += 1;
+      byMember.set(key, existing);
+    }
+    const rows = Array.from(byMember.values()).filter(r => r.outstanding > 0).sort((a,b)=>b.outstanding-a.outstanding);
+    const csv = toCsv(rows.length ? rows : [{ period, memberName: "", memberNo: "", phone: "", due: 0, paid: 0, outstanding: 0, overdueItems: 0 }]);
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="arrears-${period}.csv"`);
+    res.send(csv);
+  } catch (err) { next(err); }
+});
+

@@ -215,11 +215,18 @@ groupsRouter.patch("/:groupId/members/:memberId", requireAuth, requireGroupAcces
       }
     }
 
-    // Guard: do not demote/remove role from the last active manager.
-    if (data.roleId !== undefined && data.roleId !== existing.roleId && isManagerRole(existing.role?.name) && existing.status === "ACTIVE") {
-      const nextRole = data.roleId ? await prisma.role.findFirst({ where: { id: data.roleId, groupId }, select: { name: true } }) : null;
-      if (data.roleId && !nextRole) return res.status(400).json({ error: "Invalid role for this group" });
-      if (!isManagerRole(nextRole?.name)) {
+    // Validate role belongs to group (when changing role).
+    let nextRoleName: string | null | undefined = undefined;
+    if (data.roleId !== undefined && data.roleId !== existing.roleId) {
+      if (data.roleId) {
+        const nextRole = await prisma.role.findFirst({ where: { id: data.roleId, groupId }, select: { name: true } });
+        if (!nextRole) return res.status(400).json({ error: "Invalid role for this group" });
+        nextRoleName = nextRole.name;
+      } else {
+        nextRoleName = null;
+      }
+      // Guard: do not demote/remove role from the last active manager.
+      if (isManagerRole(existing.role?.name) && existing.status === "ACTIVE" && !isManagerRole(nextRoleName)) {
         const managers = await prisma.groupMember.findMany({
           where: { groupId, status: "ACTIVE", role: { name: { in: managerRoleNames } } },
           select: { id: true },
