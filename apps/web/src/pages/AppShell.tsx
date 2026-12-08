@@ -22,6 +22,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
   const [showMineOnly, setShowMineOnly] = useState(false);
   const [collections, setCollections] = useState<any>(null);
   const [statement, setStatement] = useState<any>(null);
+  const [statementMemberId, setStatementMemberId] = useState<string>('');
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [funds, setFunds] = useState<any[]>([]);
   const [roles, setRoles] = useState<any[]>([]);
@@ -82,6 +83,9 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
     if (!groupId) return;
     setLoading(true); setError(null);
     try {
+      const stmtPath = statementMemberId
+        ? `/api/groups/${groupId}/reports/member-statement?memberId=${encodeURIComponent(statementMemberId)}`
+        : `/api/groups/${groupId}/reports/member-statement`;
       const [d, p, o, c, m, j, f, r, col, st, al] = await Promise.all([
         api<any>(`/api/groups/${groupId}/dashboard`),
         api<any>(`/api/groups/${groupId}/contribution-plans`),
@@ -92,7 +96,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
         api<any>(`/api/groups/${groupId}/funds`),
         api<any>(`/api/groups/${groupId}/roles`),
         api<any>(`/api/groups/${groupId}/reports/collections`),
-        api<any>(`/api/groups/${groupId}/reports/member-statement`),
+        api<any>(stmtPath),
         api<any>(`/api/groups/${groupId}/audit-logs`),
       ]);
       setDashboard(d);
@@ -106,8 +110,10 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
       setCollections(col || null);
       setStatement(st || null);
       setAuditLogs(al.logs || []);
-      if (!payPlanId && p.plans?.[0]) { setPayPlanId(p.plans[0].id); setPayAmount(p.plans[0].amount); }
-      if (!payMemberId && m.members?.[0]) setPayMemberId(m.members[0].id);
+      const firstActivePlan = (p.plans || []).find((x:any)=>x.isActive);
+      if (!payPlanId && firstActivePlan) { setPayPlanId(firstActivePlan.id); setPayAmount(firstActivePlan.amount); }
+      const firstActiveMember = (m.members || []).find((x:any)=>x.status==='ACTIVE');
+      if (!payMemberId && firstActiveMember) setPayMemberId(firstActiveMember.id);
       if (!planFundId && f.funds?.[0]) setPlanFundId(f.funds[0].id);
       if (!newMemberRoleId && r.roles?.length) { const mem = r.roles.find((x:any)=>x.name==='Member'); setNewMemberRoleId(mem?.id || r.roles[0].id); }
     } catch (e: any) {
@@ -117,7 +123,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
     }
   }
 
-  useEffect(() => { loadAll(); /* eslint-disable-next-line */ }, [groupId]);
+  useEffect(() => { loadAll(); /* eslint-disable-next-line */ }, [groupId, statementMemberId]);
 
   async function submitManualPayment(e: React.FormEvent) {
     e.preventDefault();
@@ -247,11 +253,25 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
       await loadAll(); await refreshMe();
     } catch (e:any) { setError(e.message); } finally { setSavingSettings(false); }
   }
+  async function loadMemberStatement(memberId?: string) {
+    if (!groupId) return;
+    try {
+      const id = memberId ?? statementMemberId;
+      const path = id
+        ? `/api/groups/${groupId}/reports/member-statement?memberId=${encodeURIComponent(id)}`
+        : `/api/groups/${groupId}/reports/member-statement`;
+      const st = await api<any>(path);
+      setStatement(st || null);
+    } catch (e: any) { setError(e.message); }
+  }
+
   function exportCsv(kind: 'collections' | 'statement') {
     if (!groupId) return;
     const path = kind === 'collections'
       ? `/api/groups/${groupId}/reports/collections/export`
-      : `/api/groups/${groupId}/reports/member-statement/export`;
+      : (statementMemberId
+          ? `/api/groups/${groupId}/reports/member-statement/export?memberId=${encodeURIComponent(statementMemberId)}`
+          : `/api/groups/${groupId}/reports/member-statement/export`);
     const token = localStorage.getItem('jumuika_token');
     fetch(path, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
       .then(async (r) => {
@@ -260,7 +280,9 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = kind === 'collections' ? `collections-${dashboard?.period || 'period'}.csv` : 'member-statement.csv';
+        a.download = kind === 'collections'
+          ? `collections-${dashboard?.period || 'period'}.csv`
+          : `member-statement-${(statement?.member?.memberNo || statement?.member?.user?.name || 'member').toString().replace(/[^a-z0-9-_]+/gi,'_')}.csv`;
         document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
       })
       .catch((e:any) => setError(e.message || 'Export failed'));
@@ -491,7 +513,8 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                           <label className="block text-sm">
                             <span className="text-slate-700">Plan</span>
                             <select value={payPlanId} onChange={e=>{setPayPlanId(e.target.value); const p=plans.find((x:any)=>x.id===e.target.value); if(p) setPayAmount(p.amount);}} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2">
-                              {plans.map((p:any)=>(<option key={p.id} value={p.id}>{p.name}</option>))}
+                              <option value="">Select active plan...</option>
+                              {plans.filter((p:any)=>p.isActive).map((p:any)=>(<option key={p.id} value={p.id}>{p.name}</option>))}
                             </select>
                           </label>
                           <label className="block text-sm">
@@ -705,8 +728,18 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                   </div>
                 </Card>
 
-                <Card title="My member statement" subtitle={statement?.member ? `${statement.member.user?.name} (${statement.member.memberNo || ''})` : 'Statement'}>
-                  <div className="mb-3 flex gap-2">
+                <Card title="Member statement" subtitle={statement?.member ? `${statement.member.user?.name} (${statement.member.memberNo || 'No member no'})` : 'Statement'}>
+                  <div className="mb-3 flex flex-wrap gap-2 items-center">
+                    {canManage && (
+                      <select
+                        value={statementMemberId}
+                        onChange={async (e)=>{ const v=e.target.value; setStatementMemberId(v); await loadMemberStatement(v); }}
+                        className="px-3 py-1.5 rounded-lg text-xs border border-slate-300 bg-white"
+                      >
+                        <option value="">My statement</option>
+                        {members.map((m:any)=>(<option key={m.id} value={m.id}>{m.user?.name} ({m.memberNo || m.user?.phone})</option>))}
+                      </select>
+                    )}
                     <button onClick={()=>exportCsv('statement')} className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-50">Export CSV</button>
                   </div>
                   <div className="grid sm:grid-cols-3 gap-3 mb-4">
@@ -732,9 +765,20 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                     <table className="w-full text-sm">
                       <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Time</th><th className="py-2 pr-3">Actor</th><th className="py-2 pr-3">Action</th><th className="py-2 pr-3">Entity</th></tr></thead>
                       <tbody>
-                        {auditLogs.map((l:any)=>(
-                          <tr key={l.id} className="border-b last:border-0"><td className="py-2 pr-3 whitespace-nowrap">{new Date(l.createdAt).toLocaleString()}</td><td className="py-2 pr-3">{l.actor?.name || 'System'}</td><td className="py-2 pr-3 font-medium">{l.action}</td><td className="py-2 pr-3 text-xs text-slate-500">{l.entityType}{l.entityId ? ` #${l.entityId.slice(-6)}` : ''}</td></tr>
-                        ))}
+                        {auditLogs.map((l:any)=>{
+                          let meta = '';
+                          try { const m = l.metadata ? JSON.parse(l.metadata) : null; if (m?.reason) meta = m.reason; else if (m?.previousStatus && m?.status) meta = `${m.previousStatus} ? ${m.status}`; } catch {}
+                          return (
+                          <tr key={l.id} className="border-b last:border-0">
+                            <td className="py-2 pr-3 whitespace-nowrap">{new Date(l.createdAt).toLocaleString()}</td>
+                            <td className="py-2 pr-3">{l.actor?.name || 'System'}</td>
+                            <td className="py-2 pr-3 font-medium">{l.action}</td>
+                            <td className="py-2 pr-3 text-xs text-slate-500">
+                              <div>{l.entityType}{l.entityId ? ` #${l.entityId.slice(-6)}` : ''}</div>
+                              {meta && <div className="text-[11px] text-slate-400 mt-0.5 max-w-[260px] truncate" title={meta}>{meta}</div>}
+                            </td>
+                          </tr>
+                        );})}
                         {auditLogs.length===0 && <tr><td className="py-3 text-slate-500" colSpan={4}>No audit logs.</td></tr>}
                       </tbody>
                     </table>
@@ -754,15 +798,29 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                             <td className="py-2 pr-3 font-medium">{m.memberNo || "-"}</td>
                             <td className="py-2 pr-3">{m.user?.name}</td>
                             <td className="py-2 pr-3">{m.user?.phone}</td>
-                            <td className="py-2 pr-3">{m.role?.name || "Member"}</td>
-                            <td className="py-2 pr-3"><span className={`text-xs px-2 py-1 rounded-full font-semibold ${m.status==='ACTIVE'?'bg-emerald-100 text-emerald-800':m.status==='SUSPENDED'?'bg-amber-100 text-amber-800':'bg-slate-200 text-slate-700'}`}>{m.status}</span></td>
+                            <td className="py-2 pr-3">
+                              {canManage ? (
+                                <select
+                                  value={m.role?.id || ''}
+                                  onChange={(e)=>updateMember(m.id, { roleId: e.target.value || null })}
+                                  className="text-xs border border-slate-300 rounded px-2 py-1 bg-white"
+                                >
+                                  <option value="">Member (no role)</option>
+                                  {roles.map((r:any)=>(<option key={r.id} value={r.id}>{r.name}</option>))}
+                                </select>
+                              ) : (m.role?.name || "Member")}
+                            </td>
+                            <td className="py-2 pr-3">
+                              <span className={`text-xs px-2 py-1 rounded-full font-semibold ${m.status==='ACTIVE'?'bg-emerald-100 text-emerald-800':m.status==='SUSPENDED'?'bg-amber-100 text-amber-800':'bg-slate-200 text-slate-700'}`}>{m.status}</span>
+                              {m.statusChangedAt && <div className="text-[11px] text-slate-400 mt-1">{new Date(m.statusChangedAt).toLocaleDateString()}</div>}
+                            </td>
                             <td className="py-2 pr-3">{canManage && m.user?.id !== user.id && (
                               <div className="flex gap-1 flex-wrap">
                                 {m.status !== 'ACTIVE' && <button onClick={()=>changeMemberStatus(m,'ACTIVE')} className="text-xs px-2 py-1 rounded border border-emerald-200 text-emerald-800">Activate</button>}
                                 {m.status === 'ACTIVE' && <button onClick={()=>changeMemberStatus(m,'SUSPENDED')} className="text-xs px-2 py-1 rounded border border-amber-200 text-amber-800">Suspend</button>}
                                 {m.status !== 'EXITED' && <button onClick={()=>changeMemberStatus(m,'EXITED')} className="text-xs px-2 py-1 rounded border border-rose-200 text-rose-800">Exit</button>}
                               </div>
-                            )}{m.statusReason && <div className="text-[11px] text-slate-400 mt-1 max-w-[220px]">Reason: {m.statusReason}</div>}</td>
+                            )}{m.statusReason && <div className="text-[11px] text-slate-400 mt-1 max-w-[260px]"><span className="font-medium">Reason:</span> {m.statusReason}</div>}</td>
                           </tr>
                         ))}
                         {members.length===0 && <tr><td className="py-3 text-slate-500" colSpan={6}>No members.</td></tr>}

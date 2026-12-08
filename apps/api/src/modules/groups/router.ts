@@ -187,8 +187,11 @@ groupsRouter.patch("/:groupId/members/:memberId", requireAuth, requireGroupAcces
     const groupId = (req as any).groupId as string;
     const memberId = String(req.params.memberId);
     const data = updateMemberSchema.parse(req.body);
-    const existing = await prisma.groupMember.findFirst({ where: { id: memberId, groupId }, include: { role: { select: { name: true } } } });
+    const existing = await prisma.groupMember.findFirst({ where: { id: memberId, groupId }, include: { role: { select: { id: true, name: true } } } });
     if (!existing) return res.status(404).json({ error: "Member not found" });
+
+    const managerRoleNames = ["Admin", "Treasurer", "Chairperson", "Secretary", "Accountant"];
+    const isManagerRole = (name?: string | null) => !!name && managerRoleNames.includes(name);
 
     if (data.status && data.status !== existing.status) {
       // Guard: require explicit reason for status changes (especially suspension/exit).
@@ -202,12 +205,27 @@ groupsRouter.patch("/:groupId/members/:memberId", requireAuth, requireGroupAcces
       // Guard: do not suspend/exit the last active manager.
       if (data.status !== "ACTIVE") {
         const managers = await prisma.groupMember.findMany({
-          where: { groupId, status: "ACTIVE", role: { name: { in: ["Admin", "Treasurer", "Chairperson", "Secretary", "Accountant"] } } },
+          where: { groupId, status: "ACTIVE", role: { name: { in: managerRoleNames } } },
           select: { id: true },
         });
         const isManager = managers.some((m) => m.id === existing.id);
         if (isManager && managers.length <= 1) {
           return res.status(400).json({ error: "Cannot suspend/exit the last active group manager" });
+        }
+      }
+    }
+
+    // Guard: do not demote/remove role from the last active manager.
+    if (data.roleId !== undefined && data.roleId !== existing.roleId && isManagerRole(existing.role?.name) && existing.status === "ACTIVE") {
+      const nextRole = data.roleId ? await prisma.role.findFirst({ where: { id: data.roleId, groupId }, select: { name: true } }) : null;
+      if (data.roleId && !nextRole) return res.status(400).json({ error: "Invalid role for this group" });
+      if (!isManagerRole(nextRole?.name)) {
+        const managers = await prisma.groupMember.findMany({
+          where: { groupId, status: "ACTIVE", role: { name: { in: managerRoleNames } } },
+          select: { id: true },
+        });
+        if (managers.length <= 1 && managers.some((m) => m.id === existing.id)) {
+          return res.status(400).json({ error: "Cannot demote the last active group manager" });
         }
       }
     }
