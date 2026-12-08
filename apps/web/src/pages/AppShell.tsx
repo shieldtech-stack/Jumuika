@@ -26,6 +26,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
   const [statement, setStatement] = useState<any>(null);
   const [statementMemberId, setStatementMemberId] = useState<string>('');
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [memberHistoryId, setMemberHistoryId] = useState<string | null>(null);
   const [funds, setFunds] = useState<any[]>([]);
   const [roles, setRoles] = useState<any[]>([]);
 
@@ -56,6 +57,10 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
   const [newMemberName, setNewMemberName] = useState("");
   const [newMemberPhone, setNewMemberPhone] = useState("");
   const [newMemberRoleId, setNewMemberRoleId] = useState("");
+  const [newMemberNo, setNewMemberNo] = useState("");
+  const [newMemberNationalId, setNewMemberNationalId] = useState("");
+  const [newMemberNextOfKinName, setNewMemberNextOfKinName] = useState("");
+  const [newMemberNextOfKinPhone, setNewMemberNextOfKinPhone] = useState("");
   const [addingMember, setAddingMember] = useState(false);
 
   // create group form
@@ -232,6 +237,23 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
       setNotice('Member updated.');
       await loadAll();
     } catch (e:any) { setError(e.message); }
+  }
+
+  async function editMemberProfile(member: any) {
+    const memberNo = window.prompt('Member number:', member.memberNo || '');
+    if (memberNo === null) return;
+    const nationalId = window.prompt('National ID (optional):', member.nationalId || '');
+    if (nationalId === null) return;
+    const nextOfKinName = window.prompt('Next of kin name (optional):', member.nextOfKinName || '');
+    if (nextOfKinName === null) return;
+    const nextOfKinPhone = window.prompt('Next of kin phone (optional):', member.nextOfKinPhone || '');
+    if (nextOfKinPhone === null) return;
+    await updateMember(member.id, {
+      memberNo: memberNo.trim() || undefined,
+      nationalId: nationalId.trim() || null,
+      nextOfKinName: nextOfKinName.trim() || null,
+      nextOfKinPhone: nextOfKinPhone.trim() || null,
+    });
   }
 
   async function changeMemberStatus(member: any, nextStatus: 'ACTIVE' | 'SUSPENDED' | 'EXITED') {
@@ -901,7 +923,10 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                         {members.map((m:any)=>(
                           <tr key={m.id} className="border-b last:border-0">
                             <td className="py-2 pr-3 font-medium">{m.memberNo || "-"}</td>
-                            <td className="py-2 pr-3">{m.user?.name}</td>
+                            <td className="py-2 pr-3">
+                              <div className="font-medium text-slate-900">{m.user?.name}</div>
+                              <div className="text-[11px] text-slate-400">{[m.nationalId ? `ID: ${m.nationalId}` : null, m.nextOfKinName ? `NOK: ${m.nextOfKinName}${m.nextOfKinPhone ? ' ('+m.nextOfKinPhone+')' : ''}` : null].filter(Boolean).join(' ? ') || '?'}</div>
+                            </td>
                             <td className="py-2 pr-3">{m.user?.phone}</td>
                             <td className="py-2 pr-3">
                               {canManage ? (
@@ -919,13 +944,25 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                               <span className={`text-xs px-2 py-1 rounded-full font-semibold ${m.status==='ACTIVE'?'bg-emerald-100 text-emerald-800':m.status==='SUSPENDED'?'bg-amber-100 text-amber-800':'bg-slate-200 text-slate-700'}`}>{m.status}</span>
                               {m.statusChangedAt && <div className="text-[11px] text-slate-400 mt-1">{new Date(m.statusChangedAt).toLocaleDateString()}</div>}
                             </td>
-                            <td className="py-2 pr-3">{canManage && m.user?.id !== user.id && (
+                            <td className="py-2 pr-3">{canManage && (
                               <div className="flex gap-1 flex-wrap">
-                                {m.status !== 'ACTIVE' && <button onClick={()=>changeMemberStatus(m,'ACTIVE')} className="text-xs px-2 py-1 rounded border border-emerald-200 text-emerald-800">Activate</button>}
-                                {m.status === 'ACTIVE' && <button onClick={()=>changeMemberStatus(m,'SUSPENDED')} className="text-xs px-2 py-1 rounded border border-amber-200 text-amber-800">Suspend</button>}
-                                {m.status !== 'EXITED' && <button onClick={()=>changeMemberStatus(m,'EXITED')} className="text-xs px-2 py-1 rounded border border-rose-200 text-rose-800">Exit</button>}
+                                <button onClick={()=>editMemberProfile(m)} className="text-xs px-2 py-1 rounded border border-slate-300 text-slate-700">Edit</button>
+                                <button onClick={()=>setMemberHistoryId(memberHistoryId===m.id ? null : m.id)} className="text-xs px-2 py-1 rounded border border-slate-300 text-slate-700">{memberHistoryId===m.id ? 'Hide history' : 'History'}</button>
+                                {m.user?.id !== user.id && m.status !== 'ACTIVE' && <button onClick={()=>changeMemberStatus(m,'ACTIVE')} className="text-xs px-2 py-1 rounded border border-emerald-200 text-emerald-800">Activate</button>}
+                                {m.user?.id !== user.id && m.status === 'ACTIVE' && <button onClick={()=>changeMemberStatus(m,'SUSPENDED')} className="text-xs px-2 py-1 rounded border border-amber-200 text-amber-800">Suspend</button>}
+                                {m.user?.id !== user.id && m.status !== 'EXITED' && <button onClick={()=>changeMemberStatus(m,'EXITED')} className="text-xs px-2 py-1 rounded border border-rose-200 text-rose-800">Exit</button>}
                               </div>
-                            )}{m.statusReason && <div className="text-[11px] text-slate-400 mt-1 max-w-[260px]"><span className="font-medium">Reason:</span> {m.statusReason}</div>}</td>
+                            )}{m.statusReason && <div className="text-[11px] text-slate-400 mt-1 max-w-[260px]"><span className="font-medium">Reason:</span> {m.statusReason}</div>}
+                            {memberHistoryId===m.id && (
+                              <div className="mt-2 p-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] max-w-[320px]">
+                                <div className="font-semibold text-slate-700 mb-1">Status/profile history</div>
+                                {auditLogs.filter((l:any)=>l.entityType==='GroupMember' && l.entityId===m.id).slice(0,6).map((l:any)=>{
+                                  let reason=''; try { const md=l.metadata?JSON.parse(l.metadata):null; reason = md?.reason || (md?.previousStatus && md?.status ? `${md.previousStatus} ? ${md.status}` : ''); } catch {}
+                                  return <div key={l.id} className="py-1 border-b last:border-0 border-slate-200"><div className="text-slate-700">{l.action.replace(/_/g,' ')}</div><div className="text-slate-400">{new Date(l.createdAt).toLocaleString()}{l.actor?.name ? ` ? ${l.actor.name}` : ''}</div>{reason && <div className="text-slate-500">Reason: {reason}</div>}</div>;
+                                })}
+                                {auditLogs.filter((l:any)=>l.entityType==='GroupMember' && l.entityId===m.id).length===0 && <div className="text-slate-400">No history yet.</div>}
+                              </div>
+                            )}</td>
                           </tr>
                         ))}
                         {members.length===0 && <tr><td className="py-3 text-slate-500" colSpan={6}>No members.</td></tr>}
@@ -940,6 +977,10 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                       <label className="block text-sm"><span className="text-slate-700">Full name</span><input value={newMemberName} onChange={e=>setNewMemberName(e.target.value)} required className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
                       <label className="block text-sm"><span className="text-slate-700">Phone</span><input value={newMemberPhone} onChange={e=>setNewMemberPhone(e.target.value)} required className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" placeholder="07..." /></label>
                       <label className="block text-sm"><span className="text-slate-700">Role</span><select value={newMemberRoleId} onChange={e=>setNewMemberRoleId(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2">{roles.map((r:any)=>(<option key={r.id} value={r.id}>{r.name}</option>))}</select></label>
+                      <label className="block text-sm"><span className="text-slate-700">Member no (optional)</span><input value={newMemberNo} onChange={e=>setNewMemberNo(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+                      <label className="block text-sm"><span className="text-slate-700">National ID (optional)</span><input value={newMemberNationalId} onChange={e=>setNewMemberNationalId(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+                      <label className="block text-sm"><span className="text-slate-700">Next of kin (optional)</span><input value={newMemberNextOfKinName} onChange={e=>setNewMemberNextOfKinName(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+                      <label className="block text-sm"><span className="text-slate-700">Next of kin phone (optional)</span><input value={newMemberNextOfKinPhone} onChange={e=>setNewMemberNextOfKinPhone(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
                       <div className="flex items-end"><button disabled={addingMember} className="w-full px-4 py-2.5 rounded-xl bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-60">{addingMember?"Adding...":"Add member"}</button></div>
                     </form>
                   </Card>

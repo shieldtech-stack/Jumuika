@@ -69,6 +69,10 @@ model GroupMember {
   userId    String
   roleId    String?
   memberNo  String?
+  nationalId String?
+  nextOfKinName String?
+  nextOfKinPhone String?
+  notes     String?
   status    String   @default("ACTIVE") // ACTIVE, SUSPENDED, EXITED
   statusReason String?
   statusChangedAt DateTime?

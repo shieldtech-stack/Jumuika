@@ -124,6 +124,10 @@ const addMemberSchema = z.object({
   email: z.string().email().optional().or(z.literal("")),
   roleId: z.string().optional(),
   memberNo: z.string().optional(),
+  nationalId: z.string().optional(),
+  nextOfKinName: z.string().optional(),
+  nextOfKinPhone: z.string().optional(),
+  notes: z.string().optional(),
 });
 
 groupsRouter.post("/:groupId/members", requireAuth, requireGroupAccess, async (req: AuthedRequest, res, next) => {
@@ -162,12 +166,22 @@ groupsRouter.post("/:groupId/members", requireAuth, requireGroupAccess, async (r
     const memberNo = data.memberNo?.trim() || `${group.accountPrefix || "MB"}-${String(count + 1).padStart(3, "0")}`;
 
     const member = await prisma.groupMember.create({
-      data: { groupId, userId: user.id, roleId, memberNo, status: "ACTIVE" },
+      data: {
+        groupId,
+        userId: user.id,
+        roleId,
+        memberNo,
+        nationalId: data.nationalId?.trim() || null,
+        nextOfKinName: data.nextOfKinName?.trim() || null,
+        nextOfKinPhone: data.nextOfKinPhone?.trim() || null,
+        notes: data.notes?.trim() || null,
+        status: "ACTIVE",
+      },
       include: { user: { select: { id: true, name: true, phone: true, email: true } }, role: { select: { id: true, name: true } } },
     });
 
     await prisma.auditLog.create({
-      data: { groupId, actorId: req.user!.id, action: "MEMBER_ADDED", entityType: "GroupMember", entityId: member.id, metadata: JSON.stringify({ userId: user.id, phone: user.phone }) },
+      data: { groupId, actorId: req.user!.id, action: "MEMBER_ADDED", entityType: "GroupMember", entityId: member.id, metadata: JSON.stringify({ userId: user.id, phone: user.phone, memberNo: member.memberNo }) },
     });
 
     const tempPassword = (res as any).locals?.tempPassword;
@@ -178,6 +192,10 @@ const updateMemberSchema = z.object({
   roleId: z.string().optional().nullable(),
   status: z.enum(["ACTIVE", "SUSPENDED", "EXITED"]).optional(),
   memberNo: z.string().optional(),
+  nationalId: z.string().optional().nullable(),
+  nextOfKinName: z.string().optional().nullable(),
+  nextOfKinPhone: z.string().optional().nullable(),
+  notes: z.string().optional().nullable(),
   reason: z.string().trim().min(3).max(300).optional(),
 });
 
@@ -242,11 +260,14 @@ groupsRouter.patch("/:groupId/members/:memberId", requireAuth, requireGroupAcces
       data: {
         ...(data.roleId !== undefined ? { roleId: data.roleId || null } : {}),
         ...(data.memberNo !== undefined ? { memberNo: data.memberNo.trim() || null } : {}),
+        ...(data.nationalId !== undefined ? { nationalId: data.nationalId?.trim() || null } : {}),
+        ...(data.nextOfKinName !== undefined ? { nextOfKinName: data.nextOfKinName?.trim() || null } : {}),
+        ...(data.nextOfKinPhone !== undefined ? { nextOfKinPhone: data.nextOfKinPhone?.trim() || null } : {}),
+        ...(data.notes !== undefined ? { notes: data.notes?.trim() || null } : {}),
         ...(data.status !== undefined ? { status: data.status } : {}),
         ...(data.status !== undefined && data.status !== existing.status
           ? { statusReason: data.reason!.trim(), statusChangedAt: new Date(), statusChangedById: req.user!.id }
           : {}),
-        // Allow clearing/updating reason on non-status updates only when explicitly provided with status unchanged? no.
       },
       include: { user: { select: { id: true, name: true, phone: true, email: true } }, role: { select: { id: true, name: true } } },
     });
