@@ -7,6 +7,7 @@ import { contributionsRouter } from "./modules/contributions/router.js";
 import { ledgerRouter } from "./modules/ledger/router.js";
 import { dashboardRouter } from "./modules/dashboard/router.js";
 import { reportsRouter } from "./modules/reports/router.js";
+import { approvalsRouter } from "./modules/approvals/router.js";
 import { errorHandler } from "./middleware/error.js";
 
 const app = express();
@@ -26,6 +27,7 @@ app.use("/api/groups", contributionsRouter);
 app.use("/api/groups", ledgerRouter);
 app.use("/api/groups", dashboardRouter);
 app.use("/api/groups", reportsRouter);
+app.use("/api/groups", approvalsRouter);
 
 app.use(errorHandler);
 

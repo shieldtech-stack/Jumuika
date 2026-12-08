@@ -8,7 +8,7 @@ function fmtKsh(n: number) { return "KSh " + Number(n || 0).toLocaleString("en-K
 
 export default function AppShell({ user, memberships, onLogout, refreshMe }: Props) {
   const [groupId, setGroupId] = useState(memberships[0]?.groupId || "");
-  const [tab, setTab] = useState<"dashboard" | "contributions" | "ledger" | "members" | "reports" | "settings">("dashboard");
+  const [tab, setTab] = useState<"dashboard" | "contributions" | "ledger" | "members" | "reports" | "settings" | "approvals">("dashboard");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -27,6 +27,8 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
   const [statementMemberId, setStatementMemberId] = useState<string>('');
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [memberHistoryId, setMemberHistoryId] = useState<string | null>(null);
+  const [approvals, setApprovals] = useState<any[]>([]);
+  const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
   const [funds, setFunds] = useState<any[]>([]);
   const [roles, setRoles] = useState<any[]>([]);
 
@@ -94,7 +96,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
       const stmtPath = statementMemberId
         ? `/api/groups/${groupId}/reports/member-statement?memberId=${encodeURIComponent(statementMemberId)}`
         : `/api/groups/${groupId}/reports/member-statement`;
-      const [d, p, o, c, m, j, f, r, col, ar, st, al] = await Promise.all([
+      const [d, p, o, c, m, j, f, r, col, ar, st, al, ap] = await Promise.all([
         api<any>(`/api/groups/${groupId}/dashboard`),
         api<any>(`/api/groups/${groupId}/contribution-plans`),
         api<any>(`/api/groups/${groupId}/obligations`),
@@ -107,6 +109,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
         api<any>(`/api/groups/${groupId}/reports/arrears`),
         api<any>(stmtPath),
         api<any>(`/api/groups/${groupId}/audit-logs`),
+        api<any>(`/api/groups/${groupId}/approvals`).catch(() => ({ approvals: [] })),
       ]);
       setDashboard(d);
       setPlans(p.plans || []);
@@ -120,6 +123,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
       setArrears(ar || null);
       setStatement(st || null);
       setAuditLogs(al.logs || []);
+      setApprovals(ap.approvals || []);
       const firstActivePlan = (p.plans || []).find((x:any)=>x.isActive);
       if (!payPlanId && firstActivePlan) { setPayPlanId(firstActivePlan.id); setPayAmount(firstActivePlan.amount); }
       const firstActiveMember = (m.members || []).find((x:any)=>x.status==='ACTIVE');
@@ -257,23 +261,28 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
   }
 
   async function changeMemberStatus(member: any, nextStatus: 'ACTIVE' | 'SUSPENDED' | 'EXITED') {
+    if (!groupId) return;
     const name = member.user?.name || 'this member';
     const actionLabel = nextStatus === 'SUSPENDED' ? 'Suspend' : nextStatus === 'EXITED' ? 'Exit' : 'Reactivate';
-    const reason = window.prompt(`${actionLabel} ${name}: enter reason (required):`, member.statusReason || '');
-    if (reason === null) return; // cancelled
+    const reason = window.prompt(`${actionLabel} ${name}: enter reason (required, will be submitted for approval):`, member.statusReason || '');
+    if (reason === null) return;
     if (reason.trim().length < 3) { setError('A reason (min 3 characters) is required.'); return; }
     const confirmMsg = nextStatus === 'SUSPENDED'
-      ? `Suspend ${name}? They will be marked SUSPENDED. Reason: ${reason.trim()}`
+      ? `Submit SUSPEND request for ${name}? A different manager must approve it. Reason: ${reason.trim()}`
       : nextStatus === 'EXITED'
-      ? `Mark ${name} as EXITED? This is a serious status change. Reason: ${reason.trim()}`
-      : `Reactivate ${name}? Reason: ${reason.trim()}`;
+      ? `Submit EXIT request for ${name}? A different manager must approve it. Reason: ${reason.trim()}`
+      : `Submit REACTIVATE request for ${name}? A different manager must approve it. Reason: ${reason.trim()}`;
     if (!window.confirm(confirmMsg)) return;
     if (nextStatus !== 'ACTIVE') {
       const confirmWord = nextStatus === 'SUSPENDED' ? 'SUSPEND' : 'EXIT';
-      const typed = window.prompt(`Type ${confirmWord} to confirm this action for ${name}:`);
+      const typed = window.prompt(`Type ${confirmWord} to confirm submitting this approval request for ${name}:`);
       if (typed !== confirmWord) { setError('Confirmation text did not match. Action cancelled.'); return; }
     }
-    await updateMember(member.id, { status: nextStatus, reason: reason.trim() });
+    try {
+      await api<any>(`/api/groups/${groupId}/approvals`, { method: 'POST', body: JSON.stringify({ actionType: 'MEMBER_STATUS_CHANGE', entityId: member.id, reason: reason.trim(), payload: { status: nextStatus, memberName: name } }) });
+      setNotice(`${actionLabel} request submitted for approval.`);
+      await loadAll();
+    } catch (e: any) { setError(e.message); }
   }
   async function saveGroupSettings(e: React.FormEvent) {
     e.preventDefault();
@@ -311,6 +320,20 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
         document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
       })
       .catch((e:any) => setError(e.message || 'Export failed'));
+  }
+
+  async function actOnApproval(approvalId: string, action: 'approve' | 'reject' | 'cancel') {
+    if (!groupId) return;
+    const note = action === 'cancel' ? '' : (window.prompt(`${action === 'approve' ? 'Approval' : 'Rejection'} note (optional):`) ?? '');
+    if (action === 'approve' && !window.confirm('Approve and execute this request? This will apply the change.')) return;
+    if (action === 'reject' && !window.confirm('Reject this request?')) return;
+    if (action === 'cancel' && !window.confirm('Cancel this pending request?')) return;
+    setApprovalBusyId(approvalId); setError(null); setNotice(null);
+    try {
+      await api<any>(`/api/groups/${groupId}/approvals/${approvalId}/${action}`, { method: 'POST', body: JSON.stringify({ note: note || undefined }) });
+      setNotice(action === 'approve' ? 'Request approved and executed.' : action === 'reject' ? 'Request rejected.' : 'Request cancelled.');
+      await loadAll();
+    } catch (e:any) { setError(e.message); } finally { setApprovalBusyId(null); }
   }
 
   function exportArrearsCsv() {
@@ -371,11 +394,12 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
   async function reverseContribution(contributionId: string) {
     if (!groupId) return;
     const reason = window.prompt('Reason for reversal (required):');
-    if (!reason || reason.trim().length < 3) return;
+    if (!reason || reason.trim().length < 3) { if (reason !== null) setError('A reason (min 3 characters) is required.'); return; }
+    if (!window.confirm('Submit this reversal for maker-checker approval? A different manager must approve it before it is posted.')) return;
     setError(null); setNotice(null);
     try {
-      const res = await api<any>(`/api/groups/${groupId}/contributions/${contributionId}/reverse`, { method: 'POST', body: JSON.stringify({ reason }) });
-      setNotice(`Contribution reversed. Reversal entry: ${res.reversal?.entryNo || 'posted'}`);
+      const res = await api<any>(`/api/groups/${groupId}/contributions/${contributionId}/reverse`, { method: 'POST', body: JSON.stringify({ reason: reason.trim() }) });
+      setNotice(res?.message || 'Reversal submitted for approval.');
       await loadAll();
     } catch (e: any) { setError(e.message); }
   }
@@ -454,9 +478,13 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                 ["ledger","Ledger"],
                 ["members","Members"],
                 ["reports","Reports"],
+                ["approvals","Approvals"],
                 ["settings","Settings"],
               ].map(([k,label]) => (
-                <button key={k} onClick={()=>setTab(k as any)} className={`px-4 py-2 rounded-xl text-sm font-semibold border ${tab===k?"bg-emerald-700 text-white border-emerald-700":"bg-white text-slate-700 border-slate-200 hover:bg-slate-50"}`}>{label}</button>
+                <button key={k} onClick={()=>setTab(k as any)} className={`px-4 py-2 rounded-xl text-sm font-semibold border ${tab===k?"bg-emerald-700 text-white border-emerald-700":"bg-white text-slate-700 border-slate-200 hover:bg-slate-50"}`}>
+                  {label}
+                  {k==='approvals' && approvals.filter((a:any)=>a.status==='PENDING').length>0 && <span className="ml-2 inline-flex items-center justify-center min-w-5 h-5 px-1 rounded-full bg-amber-100 text-amber-900 text-[10px]">{approvals.filter((a:any)=>a.status==='PENDING').length}</span>}
+                </button>
               ))}
               <button onClick={loadAll} className="ml-auto px-4 py-2 rounded-xl text-sm font-medium border border-slate-200 bg-white hover:bg-slate-50">{loading?"Refreshing...":"Refresh"}</button>
             </div>
@@ -639,7 +667,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                   </div>
                 </Card>
 
-                <Card title="Recorded contributions" subtitle="Manual records (M-Pesa STK is a future add-on). Managers can reverse mistakes (creates a reversing journal entry).">
+                <Card title="Recorded contributions" subtitle="Manual records (M-Pesa STK is a future add-on). Reversals use maker-checker approval before posting.">
                   <div className="mb-3 flex gap-2">
                     <button onClick={()=>setShowMineOnly(false)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${!showMineOnly?'bg-slate-900 text-white border-slate-900':'bg-white text-slate-600 border-slate-200'}`}>All</button>
                     <button onClick={()=>setShowMineOnly(true)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${showMineOnly?'bg-slate-900 text-white border-slate-900':'bg-white text-slate-600 border-slate-200'}`}>My receipts</button>
@@ -657,7 +685,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                             <td className="py-2 pr-3 text-xs">{c.payment?.channel || c.source}</td>
                             <td className="py-2 pr-3 text-xs text-slate-500">{c.reference}</td>
                             <td className="py-2 pr-3"><span className={`text-xs px-2 py-1 rounded-full font-semibold ${c.status==='CONFIRMED'?'bg-emerald-100 text-emerald-800':c.status==='REVERSED'?'bg-rose-100 text-rose-800':'bg-slate-100 text-slate-700'}`}>{c.status}</span></td>
-                            <td className="py-2 pr-3">{canManage && c.status==='CONFIRMED' && <button onClick={()=>reverseContribution(c.id)} className="text-xs px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100 font-semibold">Reverse</button>}</td>
+                            <td className="py-2 pr-3">{canManage && c.status==='CONFIRMED' && <button onClick={()=>reverseContribution(c.id)} className="text-xs px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100 font-semibold">Request reversal</button>}</td>
                           </tr>
                         ))}
                         {contributions.length===0 && <tr><td className="py-3 text-slate-500" colSpan={8}>No contributions recorded yet.</td></tr>}
@@ -748,6 +776,51 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
               </div>
             )}
 
+
+            {tab === "approvals" && (
+              <div className="space-y-5">
+                <Card title="Maker-checker approvals" subtitle="Sensitive actions require a second manager. Requester cannot approve their own request.">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">When</th><th className="py-2 pr-3">Action</th><th className="py-2 pr-3">Reason</th><th className="py-2 pr-3">Requested by</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">Review</th></tr></thead>
+                      <tbody>
+                        {approvals.map((a:any) => {
+                          const payload = a.payload || {};
+                          const label = a.actionType === 'CONTRIBUTION_REVERSAL' ? `Reverse contribution ${payload.reference || a.entityId || ''}`
+                            : a.actionType === 'MEMBER_STATUS_CHANGE' ? `Member status: ${payload.memberName || a.entityId || ''} -> ${payload.status || ''}`
+                            : a.actionType === 'MEMBER_ROLE_CHANGE' ? `Member role: ${payload.memberName || a.entityId || ''} -> ${payload.roleName || 'No role'}`
+                            : a.actionType;
+                          const canAct = a.status === 'PENDING' && a.requestedBy?.id !== user.id;
+                          const isMine = a.requestedBy?.id === user.id;
+                          return (
+                            <tr key={a.id} className="border-b last:border-0 align-top">
+                              <td className="py-2 pr-3 whitespace-nowrap text-xs text-slate-500">{new Date(a.createdAt).toLocaleString()}</td>
+                              <td className="py-2 pr-3"><div className="font-medium text-slate-900">{label}</div><div className="text-[11px] text-slate-400">{a.actionType}</div></td>
+                              <td className="py-2 pr-3 text-xs text-slate-600 max-w-[260px]">{a.reason}{a.reviewNote ? <div className="text-slate-400 mt-1">Review note: {a.reviewNote}</div> : null}</td>
+                              <td className="py-2 pr-3 text-xs">{a.requestedBy?.name || '-'}</td>
+                              <td className="py-2 pr-3"><span className={`text-xs px-2 py-1 rounded-full font-semibold ${a.status==='PENDING'?'bg-amber-100 text-amber-800':a.status==='EXECUTED'||a.status==='APPROVED'?'bg-emerald-100 text-emerald-800':a.status==='REJECTED'||a.status==='FAILED'?'bg-rose-100 text-rose-800':'bg-slate-100 text-slate-700'}`}>{a.status}</span></td>
+                              <td className="py-2 pr-3">
+                                {a.status === 'PENDING' && (
+                                  <div className="flex gap-1 flex-wrap">
+                                    {canAct && <button disabled={approvalBusyId===a.id} onClick={()=>actOnApproval(a.id,'approve')} className="text-xs px-2 py-1 rounded border border-emerald-200 text-emerald-800 disabled:opacity-50">Approve</button>}
+                                    {canAct && <button disabled={approvalBusyId===a.id} onClick={()=>actOnApproval(a.id,'reject')} className="text-xs px-2 py-1 rounded border border-rose-200 text-rose-800 disabled:opacity-50">Reject</button>}
+                                    {isMine && <button disabled={approvalBusyId===a.id} onClick={()=>actOnApproval(a.id,'cancel')} className="text-xs px-2 py-1 rounded border border-slate-300 text-slate-700 disabled:opacity-50">Cancel</button>}
+                                    {!canAct && !isMine && <span className="text-xs text-slate-400">No action</span>}
+                                    {isMine && !canAct && <span className="text-[11px] text-slate-400">Awaiting another manager</span>}
+                                  </div>
+                                )}
+                                {a.reviewedBy?.name && <div className="text-[11px] text-slate-400 mt-1">By {a.reviewedBy.name}</div>}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {approvals.length===0 && <tr><td className="py-3 text-slate-500" colSpan={6}>No approval requests yet.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+              </div>
+            )}
             {tab === "settings" && (
               <div className="space-y-5">
                 <Card title="Group settings" subtitle="Configure the group profile used across receipts and reports.">
@@ -932,7 +1005,19 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                               {canManage ? (
                                 <select
                                   value={m.role?.id || ''}
-                                  onChange={(e)=>updateMember(m.id, { roleId: e.target.value || null })}
+                                  onChange={async (e)=>{
+                                    const newRoleId = e.target.value || null;
+                                    const role = roles.find((x:any)=>x.id===newRoleId);
+                                    const reason = window.prompt(`Reason to change role for ${m.user?.name || 'member'} to ${role?.name || 'No role'} (required):`);
+                                    if (reason === null) { await loadAll(); return; }
+                                    if (reason.trim().length < 3) { setError('A reason (min 3 characters) is required.'); await loadAll(); return; }
+                                    if (!window.confirm(`Submit role-change approval request for ${m.user?.name || 'member'}?`)) { await loadAll(); return; }
+                                    try {
+                                      await api<any>(`/api/groups/${groupId}/approvals`, { method:'POST', body: JSON.stringify({ actionType:'MEMBER_ROLE_CHANGE', entityId: m.id, reason: reason.trim(), payload:{ roleId: newRoleId, roleName: role?.name || null, memberName: m.user?.name || null } }) });
+                                      setNotice('Role change submitted for approval.');
+                                      await loadAll();
+                                    } catch(err:any) { setError(err.message); await loadAll(); }
+                                  }}
                                   className="text-xs border border-slate-300 rounded px-2 py-1 bg-white"
                                 >
                                   <option value="">Member (no role)</option>

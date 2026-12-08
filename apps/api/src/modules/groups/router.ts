@@ -205,79 +205,37 @@ groupsRouter.patch("/:groupId/members/:memberId", requireAuth, requireGroupAcces
     const groupId = (req as any).groupId as string;
     const memberId = String(req.params.memberId);
     const data = updateMemberSchema.parse(req.body);
-    const existing = await prisma.groupMember.findFirst({ where: { id: memberId, groupId }, include: { role: { select: { id: true, name: true } } } });
+    const existing = await prisma.groupMember.findFirst({
+      where: { id: memberId, groupId },
+      include: { role: { select: { name: true } }, user: { select: { id: true, name: true } } },
+    });
     if (!existing) return res.status(404).json({ error: "Member not found" });
 
-    const managerRoleNames = ["Admin", "Treasurer", "Chairperson", "Secretary", "Accountant"];
-    const isManagerRole = (name?: string | null) => !!name && managerRoleNames.includes(name);
-
-    if (data.status && data.status !== existing.status) {
-      // Guard: require explicit reason for status changes (especially suspension/exit).
-      if (!data.reason || data.reason.trim().length < 3) {
-        return res.status(400).json({ error: "A reason is required when changing member status" });
-      }
-      // Guard: prevent suspending/exiting yourself via this endpoint.
-      if (existing.userId === req.user!.id && data.status !== "ACTIVE") {
-        return res.status(400).json({ error: "You cannot suspend or exit your own membership" });
-      }
-      // Guard: do not suspend/exit the last active manager.
-      if (data.status !== "ACTIVE") {
-        const managers = await prisma.groupMember.findMany({
-          where: { groupId, status: "ACTIVE", role: { name: { in: managerRoleNames } } },
-          select: { id: true },
-        });
-        const isManager = managers.some((m) => m.id === existing.id);
-        if (isManager && managers.length <= 1) {
-          return res.status(400).json({ error: "Cannot suspend/exit the last active group manager" });
-        }
-      }
+    // Maker-checker: sensitive changes (status/role) must go through approvals.
+    if (data.status !== undefined && data.status !== existing.status) {
+      return res.status(400).json({ error: "Member status changes require maker-checker approval. Use the Approvals flow." });
     }
-
-    // Validate role belongs to group (when changing role).
-    let nextRoleName: string | null | undefined = undefined;
-    if (data.roleId !== undefined && data.roleId !== existing.roleId) {
-      if (data.roleId) {
-        const nextRole = await prisma.role.findFirst({ where: { id: data.roleId, groupId }, select: { name: true } });
-        if (!nextRole) return res.status(400).json({ error: "Invalid role for this group" });
-        nextRoleName = nextRole.name;
-      } else {
-        nextRoleName = null;
-      }
-      // Guard: do not demote/remove role from the last active manager.
-      if (isManagerRole(existing.role?.name) && existing.status === "ACTIVE" && !isManagerRole(nextRoleName)) {
-        const managers = await prisma.groupMember.findMany({
-          where: { groupId, status: "ACTIVE", role: { name: { in: managerRoleNames } } },
-          select: { id: true },
-        });
-        if (managers.length <= 1 && managers.some((m) => m.id === existing.id)) {
-          return res.status(400).json({ error: "Cannot demote the last active group manager" });
-        }
+    if (data.roleId !== undefined) {
+      const nextRoleId = data.roleId || null;
+      if (nextRoleId !== (existing.roleId || null)) {
+        return res.status(400).json({ error: "Member role changes require maker-checker approval. Use the Approvals flow." });
       }
     }
 
     const member = await prisma.groupMember.update({
       where: { id: memberId },
       data: {
-        ...(data.roleId !== undefined ? { roleId: data.roleId || null } : {}),
         ...(data.memberNo !== undefined ? { memberNo: data.memberNo.trim() || null } : {}),
         ...(data.nationalId !== undefined ? { nationalId: data.nationalId?.trim() || null } : {}),
         ...(data.nextOfKinName !== undefined ? { nextOfKinName: data.nextOfKinName?.trim() || null } : {}),
         ...(data.nextOfKinPhone !== undefined ? { nextOfKinPhone: data.nextOfKinPhone?.trim() || null } : {}),
         ...(data.notes !== undefined ? { notes: data.notes?.trim() || null } : {}),
-        ...(data.status !== undefined ? { status: data.status } : {}),
-        ...(data.status !== undefined && data.status !== existing.status
-          ? { statusReason: data.reason!.trim(), statusChangedAt: new Date(), statusChangedById: req.user!.id }
-          : {}),
       },
       include: { user: { select: { id: true, name: true, phone: true, email: true } }, role: { select: { id: true, name: true } } },
     });
 
-    const action = data.status && data.status !== existing.status
-      ? (data.status === "SUSPENDED" ? "MEMBER_SUSPENDED" : data.status === "EXITED" ? "MEMBER_EXITED" : "MEMBER_REACTIVATED")
-      : "MEMBER_UPDATED";
-
     await prisma.auditLog.create({
-      data: { groupId, actorId: req.user!.id, action, entityType: "GroupMember", entityId: member.id, metadata: JSON.stringify({ ...data, previousStatus: existing.status }) },
+      data: { groupId, actorId: req.user!.id, action: "MEMBER_UPDATED", entityType: "GroupMember", entityId: member.id, metadata: JSON.stringify({ memberNo: data.memberNo, nationalId: data.nationalId, nextOfKinName: data.nextOfKinName, nextOfKinPhone: data.nextOfKinPhone, notes: data.notes }) },
     });
     res.json({ member });
   } catch (err) { next(err); }

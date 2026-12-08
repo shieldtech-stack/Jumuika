@@ -307,7 +307,7 @@ contributionsRouter.post("/:groupId/contributions/:contributionId/reverse", requ
 
     const contribution = await prisma.contribution.findFirst({
       where: { id: contributionId, groupId },
-      include: { payment: true, journalEntry: { include: { lines: true } }, obligation: true, plan: { include: { fund: true } }, member: { include: { user: true } } },
+      include: { payment: true, journalEntry: { include: { lines: true } }, obligation: true },
     }) as any;
     if (!contribution) return res.status(404).json({ error: "Contribution not found" });
     if (contribution.status === "REVERSED") return res.status(409).json({ error: "Contribution already reversed" });
@@ -317,73 +317,29 @@ contributionsRouter.post("/:groupId/contributions/:contributionId/reverse", requ
     const existingReversal = await prisma.journalEntry.findUnique({ where: { reversalOfId: originalEntry.id } });
     if (existingReversal) return res.status(409).json({ error: "Journal entry already reversed" });
 
-    const now = new Date();
-    const group = await prisma.group.findUnique({ where: { id: groupId }, select: { booksClosedThrough: true } });
-    if (group?.booksClosedThrough && now <= group.booksClosedThrough) {
-      return res.status(400).json({ error: `Books are closed through ${group.booksClosedThrough.toISOString().slice(0, 10)}. Reopen books before reversing this entry.` });
-    }
+    // Maker-checker: create approval request instead of executing immediately.
+    const existingPending = await (prisma as any).approvalRequest.findFirst({
+      where: { groupId, actionType: "CONTRIBUTION_REVERSAL", entityId: contributionId, status: "PENDING" },
+    });
+    if (existingPending) return res.status(409).json({ error: "A pending reversal approval request already exists for this contribution", approvalId: existingPending.id });
 
-    const result = await prisma.$transaction(async (tx) => {
-      const entryCount = await tx.journalEntry.count({ where: { groupId } });
-      const entryNo = `JE-${String(entryCount + 1).padStart(4, "0")}`;
-
-      // Create reversing journal entry (swap debits/credits)
-      const reversal = await tx.journalEntry.create({
-        data: {
-          groupId,
-          entryNo,
-          date: now,
-          description: `REVERSAL: ${originalEntry.description} (${data.reason.trim()})`,
-          sourceType: "REVERSAL",
-          sourceId: contribution.id,
-          postedById: req.user!.id,
-          status: "POSTED",
-          reversalOfId: originalEntry.id,
-          lines: {
-            create: originalEntry.lines.map((l: any) => ({
-              accountId: l.accountId,
-              fundId: l.fundId,
-              memberId: l.memberId,
-              debit: l.credit,
-              credit: l.debit,
-              memo: `Reversal of ${originalEntry.entryNo}`,
-            })),
-          },
-        },
-        include: { lines: { include: { account: true, fund: true } } },
-      });
-
-      await tx.journalEntry.update({ where: { id: originalEntry.id }, data: { status: "REVERSED" } });
-      await tx.contribution.update({ where: { id: contribution.id }, data: { status: "REVERSED" } });
-      if (contribution.paymentTransactionId) {
-        await tx.paymentTransaction.update({ where: { id: contribution.paymentTransactionId }, data: { status: "REVERSED" } });
-      }
-
-      let updatedObligation = null;
-      if (contribution.obligationId) {
-        const ob = await tx.contributionObligation.findUnique({ where: { id: contribution.obligationId } });
-        if (ob) {
-          const newPaid = Math.max(0, ob.amountPaid - contribution.amount);
-          const newStatus = newPaid <= 0 ? "DUE" : (ob.amountDue > 0 && newPaid >= ob.amountDue ? "PAID" : "PARTIAL");
-          updatedObligation = await tx.contributionObligation.update({ where: { id: ob.id }, data: { amountPaid: newPaid, status: newStatus } });
-        }
-      }
-
-      await tx.auditLog.create({
-        data: {
-          groupId,
-          actorId: req.user!.id,
-          action: "CONTRIBUTION_REVERSED",
-          entityType: "Contribution",
-          entityId: contribution.id,
-          metadata: JSON.stringify({ reason: data.reason.trim(), amount: contribution.amount, reference: contribution.reference, reversalEntryNo: entryNo }),
-        },
-      });
-
-      return { reversal, obligation: updatedObligation };
+    const approval = await (prisma as any).approvalRequest.create({
+      data: {
+        groupId,
+        actionType: "CONTRIBUTION_REVERSAL",
+        entityType: "Contribution",
+        entityId: contributionId,
+        payload: JSON.stringify({ reason: data.reason.trim(), amount: contribution.amount, reference: contribution.reference }),
+        reason: data.reason.trim(),
+        status: "PENDING",
+        requestedById: req.user!.id,
+      },
+    });
+    await prisma.auditLog.create({
+      data: { groupId, actorId: req.user!.id, action: "APPROVAL_REQUESTED", entityType: "ApprovalRequest", entityId: approval.id, metadata: JSON.stringify({ actionType: "CONTRIBUTION_REVERSAL", contributionId, reason: data.reason.trim() }) },
     });
 
-    res.json({ ok: true, ...result });
+    res.status(202).json({ ok: true, approvalRequired: true, message: "Reversal submitted for maker-checker approval.", approval });
   } catch (err) { next(err); }
 });
 

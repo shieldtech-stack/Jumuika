@@ -21,6 +21,8 @@ model User {
   auditLogs             AuditLog[]           @relation("AuditActor")
   recordedPayments      PaymentTransaction[] @relation("RecordedBy")
   createdJournalEntries JournalEntry[]       @relation("JournalCreatedBy")
+  approvalRequestsMade  ApprovalRequest[]    @relation("ApprovalRequestedBy")
+  approvalRequestsReviewed ApprovalRequest[] @relation("ApprovalReviewedBy")
 }
 
 model Group {
@@ -46,6 +48,7 @@ model Group {
   paymentTransactions     PaymentTransaction[]
   journalEntries          JournalEntry[]
   auditLogs               AuditLog[]
+  approvalRequests        ApprovalRequest[]
 }
 
 model Role {
@@ -288,5 +291,28 @@ model AuditLog {
 
   group Group? @relation(fields: [groupId], references: [id])
   actor User?  @relation("AuditActor", fields: [actorId], references: [id])
+}
+
+model ApprovalRequest {
+  id           String   @id @default(cuid())
+  groupId      String
+  actionType   String   // CONTRIBUTION_REVERSAL, MEMBER_STATUS_CHANGE, MEMBER_ROLE_CHANGE
+  entityType   String
+  entityId     String?
+  payload      String   @default("{}") // JSON
+  reason       String
+  status       String   @default("PENDING") // PENDING, APPROVED, REJECTED, CANCELLED, EXECUTED, FAILED
+  requestedById String
+  reviewedById  String?
+  reviewNote    String?
+  executedAt    DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  group       Group @relation(fields: [groupId], references: [id])
+  requestedBy User  @relation("ApprovalRequestedBy", fields: [requestedById], references: [id])
+  reviewedBy  User? @relation("ApprovalReviewedBy", fields: [reviewedById], references: [id])
+
+  @@index([groupId, status, createdAt])
 }
 
