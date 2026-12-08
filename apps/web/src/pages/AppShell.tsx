@@ -284,12 +284,37 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
       await loadAll();
     } catch (e: any) { setError(e.message); }
   }
+  async function requestBooksClose() {
+    if (!groupId || !settingsBooksClosedThrough) return;
+    const reason = window.prompt('Reason for closing books (required):', 'Month-end close');
+    if (reason === null) return;
+    if (reason.trim().length < 3) { setError('A reason (min 3 characters) is required.'); return; }
+    if (!window.confirm(`Submit request to CLOSE books through ${settingsBooksClosedThrough}? A different manager must approve.`)) return;
+    try {
+      await api<any>(`/api/groups/${groupId}/approvals`, { method:'POST', body: JSON.stringify({ actionType:'BOOKS_CLOSE', entityId: groupId, reason: reason.trim(), payload:{ booksClosedThrough: settingsBooksClosedThrough } }) });
+      setNotice('Books-close request submitted for approval.');
+      await loadAll();
+    } catch(e:any){ setError(e.message); }
+  }
+  async function requestBooksReopen() {
+    if (!groupId) return;
+    const reason = window.prompt('Reason for reopening books (required):', 'Correction needed');
+    if (reason === null) return;
+    if (reason.trim().length < 3) { setError('A reason (min 3 characters) is required.'); return; }
+    if (!window.confirm('Submit request to REOPEN books? A different manager must approve.')) return;
+    try {
+      await api<any>(`/api/groups/${groupId}/approvals`, { method:'POST', body: JSON.stringify({ actionType:'BOOKS_REOPEN', entityId: groupId, reason: reason.trim(), payload:{} }) });
+      setNotice('Books-reopen request submitted for approval.');
+      await loadAll();
+    } catch(e:any){ setError(e.message); }
+  }
+
   async function saveGroupSettings(e: React.FormEvent) {
     e.preventDefault();
     if (!groupId) return;
     setSavingSettings(true); setError(null); setNotice(null);
     try {
-      await api<any>(`/api/groups/${groupId}`, { method: 'PATCH', body: JSON.stringify({ name: settingsName || undefined, location: settingsLocation || undefined, paybill: settingsPaybill || undefined, booksClosedThrough: settingsBooksClosedThrough || null }) });
+      await api<any>(`/api/groups/${groupId}`, { method: 'PATCH', body: JSON.stringify({ name: settingsName || undefined, location: settingsLocation || undefined, paybill: settingsPaybill || undefined }) });
       setNotice('Group settings saved.');
       await loadAll(); await refreshMe();
     } catch (e:any) { setError(e.message); } finally { setSavingSettings(false); }
@@ -389,6 +414,20 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
       await loadAll();
       await refreshMe();
     } catch (e: any) { setError(e.message); } finally { setAddingMember(false); }
+  }
+
+  async function requestJournalReversal(entryId: string, entryNo: string) {
+    if (!groupId) return;
+    const reason = window.prompt(`Reason for reversing journal entry ${entryNo} (required):`);
+    if (reason === null) return;
+    if (reason.trim().length < 3) { setError('A reason (min 3 characters) is required.'); return; }
+    if (!window.confirm('Submit this journal reversal for maker-checker approval? A different manager must approve it before posting.')) return;
+    setError(null); setNotice(null);
+    try {
+      const res = await api<any>(`/api/groups/${groupId}/journal-entries/${entryId}/reverse`, { method:'POST', body: JSON.stringify({ reason: reason.trim() }) });
+      setNotice(res?.message || 'Journal reversal submitted for approval.');
+      await loadAll();
+    } catch (e:any) { setError(e.message); }
   }
 
   async function reverseContribution(contributionId: string) {
@@ -748,7 +787,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                 <Card title="Journal entries (double-entry)" subtitle="Every confirmed contribution posts a balanced debit/credit entry. Immutable history (reversals, not deletes).">
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm">
-                      <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Date</th><th className="py-2 pr-3">Entry</th><th className="py-2 pr-3">Description</th><th className="py-2 pr-3">Debit</th><th className="py-2 pr-3">Credit</th><th className="py-2 pr-3">Amount</th><th className="py-2 pr-3">Status</th></tr></thead>
+                      <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Date</th><th className="py-2 pr-3">Entry</th><th className="py-2 pr-3">Description</th><th className="py-2 pr-3">Debit</th><th className="py-2 pr-3">Credit</th><th className="py-2 pr-3">Amount</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">Action</th></tr></thead>
                       <tbody>
                         {journal.map((e:any) => {
                           const debit = e.lines?.find((l:any)=>l.debit>0);
@@ -764,11 +803,12 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                               <td className="py-2 pr-3 text-xs">{debit?.account?.code} {debit?.account?.name}</td>
                               <td className="py-2 pr-3 text-xs">{credit?.account?.code} {credit?.account?.name}</td>
                               <td className="py-2 pr-3 font-semibold">{fmtKsh(debit?.debit || credit?.credit || 0)}</td>
-                              <td className="py-2 pr-3"><span className={`text-xs px-2 py-1 rounded-full font-semibold ${e.status==='POSTED'?'bg-emerald-100 text-emerald-800':'bg-rose-100 text-rose-800'}`}>{e.status}</span></td>
+                              <td className="py-2 pr-3"><span className={`text-xs px-2 py-1 rounded-full font-semibold ${e.status==='POSTED'?'bg-emerald-100 text-emerald-800':e.status==='REVERSED'?'bg-rose-100 text-rose-800':'bg-slate-100 text-slate-700'}`}>{e.status}</span></td>
+                              <td className="py-2 pr-3">{canManage && e.status==='POSTED' && !e.reversalOfId && <button onClick={()=>requestJournalReversal(e.id, e.entryNo)} className="text-xs px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100 font-semibold">Request reversal</button>}</td>
                             </tr>
                           );
                         })}
-                        {journal.length===0 && <tr><td className="py-3 text-slate-500" colSpan={7}>No journal entries yet.</td></tr>}
+                        {journal.length===0 && <tr><td className="py-3 text-slate-500" colSpan={8}>No journal entries yet.</td></tr>}
                       </tbody>
                     </table>
                   </div>
@@ -789,6 +829,9 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                           const label = a.actionType === 'CONTRIBUTION_REVERSAL' ? `Reverse contribution ${payload.reference || a.entityId || ''}`
                             : a.actionType === 'MEMBER_STATUS_CHANGE' ? `Member status: ${payload.memberName || a.entityId || ''} -> ${payload.status || ''}`
                             : a.actionType === 'MEMBER_ROLE_CHANGE' ? `Member role: ${payload.memberName || a.entityId || ''} -> ${payload.roleName || 'No role'}`
+                            : a.actionType === 'BOOKS_CLOSE' ? `Close books through ${payload.booksClosedThrough || ''}`
+                            : a.actionType === 'BOOKS_REOPEN' ? 'Reopen books'
+                            : a.actionType === 'JOURNAL_REVERSAL' ? `Reverse journal entry ${payload.entryNo || a.entityId || ''}`
                             : a.actionType;
                           const canAct = a.status === 'PENDING' && a.requestedBy?.id !== user.id;
                           const isMine = a.requestedBy?.id === user.id;
@@ -828,15 +871,28 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                     <label className="block text-sm"><span className="text-slate-700">Group name</span><input value={settingsName} onChange={e=>setSettingsName(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
                     <label className="block text-sm"><span className="text-slate-700">Location</span><input value={settingsLocation} onChange={e=>setSettingsLocation(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
                     <label className="block text-sm"><span className="text-slate-700">PayBill / Till / account ref</span><input value={settingsPaybill} onChange={e=>setSettingsPaybill(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
-                    <label className="block text-sm">
-                      <span className="text-slate-700">Books closed through (optional)</span>
-                      <input type="date" value={settingsBooksClosedThrough} onChange={e=>setSettingsBooksClosedThrough(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" />
-                      <div className="text-[11px] text-slate-500 mt-1">Blocks new postings/reversals on or before this date. Leave blank to reopen.</div>
-                    </label>
-                    <div className="flex items-end sm:col-span-2"><button disabled={savingSettings || !canManage} className="px-4 py-2.5 rounded-xl bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-60">{savingSettings?'Saving...':'Save settings'}</button></div>
+                    <div className="flex items-end"><button disabled={savingSettings || !canManage} className="px-4 py-2.5 rounded-xl bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-60">{savingSettings?'Saving...':'Save settings'}</button></div>
                   </form>
                   {!canManage && <p className="text-xs text-slate-500 mt-2">Only managers can change settings.</p>}
-                  {group?.booksClosedThrough && <p className="text-xs text-amber-700 mt-2">Books currently closed through {String(group.booksClosedThrough).slice(0,10)}.</p>}
+                </Card>
+
+                <Card title="Books close (period control)" subtitle="Closing books blocks new postings/reversals on or before the closed-through date. Close/reopen requires maker-checker approval.">
+                  <div className="grid sm:grid-cols-2 gap-3 items-end">
+                    <label className="block text-sm">
+                      <span className="text-slate-700">Close books through date</span>
+                      <input type="date" value={settingsBooksClosedThrough} onChange={e=>setSettingsBooksClosedThrough(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" />
+                      <div className="text-[11px] text-slate-500 mt-1">Example: set 2026-12-31 to lock December and earlier.</div>
+                    </label>
+                    <div className="flex gap-2 flex-wrap">
+                      <button disabled={!canManage || !settingsBooksClosedThrough} onClick={requestBooksClose} className="px-4 py-2.5 rounded-xl bg-amber-600 text-white font-semibold hover:bg-amber-700 disabled:opacity-60">Request close</button>
+                      <button disabled={!canManage || !group?.booksClosedThrough} onClick={requestBooksReopen} className="px-4 py-2.5 rounded-xl border border-slate-300 bg-white font-semibold hover:bg-slate-50 disabled:opacity-60">Request reopen</button>
+                    </div>
+                  </div>
+                  <div className="mt-3 text-sm">
+                    {group?.booksClosedThrough
+                      ? <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">Books closed through <b>{String(group.booksClosedThrough).slice(0,10)}</b></span>
+                      : <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800">Books are open (no close date)</span>}
+                  </div>
                 </Card>
 
                 <Card title="Activity modules" subtitle="Enable the activities this group uses (configurable platform).">

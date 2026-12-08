@@ -280,16 +280,8 @@ groupsRouter.patch("/:groupId", requireAuth, requireGroupAccess, async (req: Aut
     const groupId = (req as any).groupId as string;
     const data = updateGroupSchema.parse(req.body);
 
-    let booksClosedThrough: Date | null | undefined = undefined;
     if (data.booksClosedThrough !== undefined) {
-      if (data.booksClosedThrough === null || data.booksClosedThrough === "") {
-        booksClosedThrough = null;
-      } else {
-        const d = new Date(data.booksClosedThrough);
-        if (Number.isNaN(d.getTime())) return res.status(400).json({ error: "Invalid booksClosedThrough date" });
-        d.setHours(23, 59, 59, 999);
-        booksClosedThrough = d;
-      }
+      return res.status(400).json({ error: "Books close/reopen requires maker-checker approval. Use the Approvals flow." });
     }
 
     const group = await prisma.group.update({
@@ -300,10 +292,9 @@ groupsRouter.patch("/:groupId", requireAuth, requireGroupAccess, async (req: Aut
         ...(data.registrationType !== undefined ? { registrationType: data.registrationType?.trim() || null } : {}),
         ...(data.paybill !== undefined ? { paybill: data.paybill?.trim() || null } : {}),
         ...(data.accountPrefix !== undefined ? { accountPrefix: data.accountPrefix?.trim() || null } : {}),
-        ...(booksClosedThrough !== undefined ? { booksClosedThrough } : {}),
       },
     });
-    await prisma.auditLog.create({ data: { groupId, actorId: req.user!.id, action: "GROUP_UPDATED", entityType: "Group", entityId: groupId, metadata: JSON.stringify({ ...data, booksClosedThrough: booksClosedThrough ?? undefined }) } });
+    await prisma.auditLog.create({ data: { groupId, actorId: req.user!.id, action: "GROUP_UPDATED", entityType: "Group", entityId: groupId, metadata: JSON.stringify({ ...data }) } });
     res.json({ group });
   } catch (err) { next(err); }
 });

@@ -66,3 +66,40 @@ ledgerRouter.get("/:groupId/trial-balance/export", requireAuth, requireGroupAcce
     res.send(csv);
   } catch (err) { next(err); }
 });
+
+
+ledgerRouter.post("/:groupId/journal-entries/:entryId/reverse", requireAuth, requireGroupAccess, async (req, res, next) => {
+  try {
+    const { canManage } = await import("../../middleware/auth.js");
+    if (!canManage(req)) return res.status(403).json({ error: "Insufficient permissions" });
+    const groupId = (req as any).groupId as string;
+    const entryId = String(req.params.entryId);
+    const reason = String((req.body as any)?.reason || "").trim();
+    if (reason.length < 3) return res.status(400).json({ error: "Reason (min 3 chars) is required" });
+
+    const entry = await prisma.journalEntry.findFirst({ where: { id: entryId, groupId }, include: { contribution: { select: { id: true, reference: true } } } });
+    if (!entry) return res.status(404).json({ error: "Journal entry not found" });
+    if (entry.status === "REVERSED") return res.status(409).json({ error: "Journal entry already reversed" });
+    if (entry.reversalOfId) return res.status(409).json({ error: "Cannot reverse a reversal entry" });
+    const existing = await prisma.journalEntry.findUnique({ where: { reversalOfId: entry.id } });
+    if (existing) return res.status(409).json({ error: "Journal entry already reversed" });
+
+    const existingPending = await (prisma as any).approvalRequest.findFirst({ where: { groupId, actionType: "JOURNAL_REVERSAL", entityId: entryId, status: "PENDING" } });
+    if (existingPending) return res.status(409).json({ error: "A pending reversal approval request already exists for this entry", approvalId: existingPending.id });
+
+    const approval = await (prisma as any).approvalRequest.create({
+      data: {
+        groupId,
+        actionType: "JOURNAL_REVERSAL",
+        entityType: "JournalEntry",
+        entityId: entryId,
+        payload: JSON.stringify({ reason, entryNo: entry.entryNo, contributionReference: entry.contribution?.reference || null }),
+        reason,
+        status: "PENDING",
+        requestedById: (req as any).user!.id,
+      },
+    });
+    await prisma.auditLog.create({ data: { groupId, actorId: (req as any).user!.id, action: "APPROVAL_REQUESTED", entityType: "ApprovalRequest", entityId: approval.id, metadata: JSON.stringify({ actionType: "JOURNAL_REVERSAL", entryId, entryNo: entry.entryNo, reason }) } });
+    res.status(202).json({ ok: true, approvalRequired: true, message: "Journal reversal submitted for maker-checker approval.", approval });
+  } catch (err) { next(err); }
+});

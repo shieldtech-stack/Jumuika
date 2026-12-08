@@ -6,7 +6,7 @@ import { requireAuth, requireGroupAccess, AuthedRequest, canManage, getMembershi
 export const approvalsRouter = Router();
 
 const createApprovalSchema = z.object({
-  actionType: z.enum(["CONTRIBUTION_REVERSAL", "MEMBER_STATUS_CHANGE", "MEMBER_ROLE_CHANGE"]),
+  actionType: z.enum(["CONTRIBUTION_REVERSAL", "JOURNAL_REVERSAL", "MEMBER_STATUS_CHANGE", "MEMBER_ROLE_CHANGE", "BOOKS_CLOSE", "BOOKS_REOPEN"]),
   entityId: z.string().min(1).optional(),
   reason: z.string().trim().min(3).max(500),
   payload: z.record(z.any()).default({}),
@@ -66,6 +66,73 @@ async function executeMemberRoleChange(tx: any, args: { groupId: string; actorId
   return member;
 }
 
+async function executeBooksClose(tx: any, args: { groupId: string; actorId: string; booksClosedThrough: string; reason: string; }) {
+  const d = new Date(args.booksClosedThrough);
+  if (Number.isNaN(d.getTime())) throw new Error("Invalid booksClosedThrough date");
+  d.setHours(23, 59, 59, 999);
+  const group = await tx.group.update({ where: { id: args.groupId }, data: { booksClosedThrough: d } });
+  await tx.auditLog.create({ data: { groupId: args.groupId, actorId: args.actorId, action: "BOOKS_CLOSED", entityType: "Group", entityId: args.groupId, metadata: JSON.stringify({ booksClosedThrough: d.toISOString(), reason: args.reason, via: "APPROVAL" }) } });
+  return { group };
+}
+
+async function executeBooksReopen(tx: any, args: { groupId: string; actorId: string; reason: string; }) {
+  const group = await tx.group.update({ where: { id: args.groupId }, data: { booksClosedThrough: null } });
+  await tx.auditLog.create({ data: { groupId: args.groupId, actorId: args.actorId, action: "BOOKS_REOPENED", entityType: "Group", entityId: args.groupId, metadata: JSON.stringify({ reason: args.reason, via: "APPROVAL" }) } });
+  return { group };
+}
+
+async function executeJournalReversal(tx: any, args: { groupId: string; actorId: string; entryId: string; reason: string; }) {
+  const originalEntry = await tx.journalEntry.findFirst({ where: { id: args.entryId, groupId: args.groupId }, include: { lines: true, contribution: true } });
+  if (!originalEntry) throw new Error("Journal entry not found");
+  if (originalEntry.status === "REVERSED") throw new Error("Journal entry already reversed");
+  if (originalEntry.reversalOfId) throw new Error("This entry is already a reversal");
+  const existingReversal = await tx.journalEntry.findUnique({ where: { reversalOfId: originalEntry.id } });
+  if (existingReversal) throw new Error("Journal entry already reversed");
+  const now = new Date();
+  const group = await tx.group.findUnique({ where: { id: args.groupId }, select: { booksClosedThrough: true } });
+  if (group?.booksClosedThrough && now <= group.booksClosedThrough) {
+    throw new Error(`Books are closed through ${group.booksClosedThrough.toISOString().slice(0, 10)}. Reopen books before reversing this entry.`);
+  }
+  const entryCount = await tx.journalEntry.count({ where: { groupId: args.groupId } });
+  const entryNo = `JE-${String(entryCount + 1).padStart(4, "0")}`;
+  const reversal = await tx.journalEntry.create({
+    data: {
+      groupId: args.groupId,
+      entryNo,
+      date: now,
+      description: `REVERSAL: ${originalEntry.description} (${args.reason})`,
+      sourceType: "REVERSAL",
+      sourceId: originalEntry.contributionId || originalEntry.id,
+      postedById: args.actorId,
+      status: "POSTED",
+      reversalOfId: originalEntry.id,
+      lines: { create: originalEntry.lines.map((l: any) => ({ accountId: l.accountId, fundId: l.fundId, memberId: l.memberId, debit: l.credit, credit: l.debit, memo: `Reversal of ${originalEntry.entryNo}` })) },
+    },
+    include: { lines: { include: { account: true, fund: true } } },
+  });
+  await tx.journalEntry.update({ where: { id: originalEntry.id }, data: { status: "REVERSED" } });
+  if (originalEntry.contributionId) {
+    const contribution = await tx.contribution.findUnique({ where: { id: originalEntry.contributionId } });
+    if (contribution && contribution.status !== "REVERSED") {
+      await tx.contribution.update({ where: { id: contribution.id }, data: { status: "REVERSED" } });
+      if ((contribution as any).paymentTransactionId) {
+        await tx.paymentTransaction.update({ where: { id: (contribution as any).paymentTransactionId }, data: { status: "REVERSED" } });
+      }
+      if ((contribution as any).obligationId) {
+        const ob = await tx.contributionObligation.findUnique({ where: { id: (contribution as any).obligationId } });
+        if (ob) {
+          const newPaid = Math.max(0, ob.amountPaid - contribution.amount);
+          const newStatus = newPaid <= 0 ? "DUE" : (ob.amountDue > 0 && newPaid >= ob.amountDue ? "PAID" : "PARTIAL");
+          await tx.contributionObligation.update({ where: { id: ob.id }, data: { amountPaid: newPaid, status: newStatus } });
+        }
+      }
+      await tx.auditLog.create({ data: { groupId: args.groupId, actorId: args.actorId, action: "CONTRIBUTION_REVERSED", entityType: "Contribution", entityId: contribution.id, metadata: JSON.stringify({ reason: args.reason, amount: contribution.amount, reference: (contribution as any).reference, reversalEntryNo: entryNo, via: "APPROVAL" }) } });
+    }
+  }
+  await tx.auditLog.create({ data: { groupId: args.groupId, actorId: args.actorId, action: "JOURNAL_ENTRY_REVERSED", entityType: "JournalEntry", entityId: originalEntry.id, metadata: JSON.stringify({ reason: args.reason, entryNo: originalEntry.entryNo, reversalEntryNo: entryNo, via: "APPROVAL" }) } });
+  return { reversal, entryId: originalEntry.id };
+}
+
 async function executeContributionReversal(tx: any, args: { groupId: string; actorId: string; contributionId: string; reason: string; }) {
   const contribution = await tx.contribution.findFirst({
     where: { id: args.contributionId, groupId: args.groupId },
@@ -123,11 +190,20 @@ async function executeApproval(tx: any, approval: any, actorId: string) {
   if (approval.actionType === "CONTRIBUTION_REVERSAL") {
     return executeContributionReversal(tx, { groupId: approval.groupId, actorId, contributionId: approval.entityId, reason: payload.reason || approval.reason });
   }
+  if (approval.actionType === "JOURNAL_REVERSAL") {
+    return executeJournalReversal(tx, { groupId: approval.groupId, actorId, entryId: approval.entityId, reason: payload.reason || approval.reason });
+  }
   if (approval.actionType === "MEMBER_STATUS_CHANGE") {
     return executeMemberStatusChange(tx, { groupId: approval.groupId, actorId, memberId: approval.entityId, status: payload.status, reason: payload.reason || approval.reason });
   }
   if (approval.actionType === "MEMBER_ROLE_CHANGE") {
     return executeMemberRoleChange(tx, { groupId: approval.groupId, actorId, memberId: approval.entityId, roleId: payload.roleId ?? null, reason: payload.reason || approval.reason });
+  }
+  if (approval.actionType === "BOOKS_CLOSE") {
+    return executeBooksClose(tx, { groupId: approval.groupId, actorId, booksClosedThrough: payload.booksClosedThrough, reason: payload.reason || approval.reason });
+  }
+  if (approval.actionType === "BOOKS_REOPEN") {
+    return executeBooksReopen(tx, { groupId: approval.groupId, actorId, reason: payload.reason || approval.reason });
   }
   throw new Error(`Unsupported action type: ${approval.actionType}`);
 }
@@ -160,6 +236,13 @@ approvalsRouter.post("/:groupId/approvals", requireAuth, requireGroupAccess, asy
       if (!c) return res.status(404).json({ error: "Contribution not found" });
       if (c.status === "REVERSED") return res.status(409).json({ error: "Contribution already reversed" });
     }
+    if (data.actionType === "JOURNAL_REVERSAL") {
+      if (!data.entityId) return res.status(400).json({ error: "entityId (journalEntryId) is required" });
+      const e = await prisma.journalEntry.findFirst({ where: { id: data.entityId, groupId }, select: { id: true, status: true, reversalOfId: true } });
+      if (!e) return res.status(404).json({ error: "Journal entry not found" });
+      if (e.status === "REVERSED") return res.status(409).json({ error: "Journal entry already reversed" });
+      if (e.reversalOfId) return res.status(409).json({ error: "Cannot reverse a reversal entry" });
+    }
     if (data.actionType === "MEMBER_STATUS_CHANGE") {
       if (!data.entityId) return res.status(400).json({ error: "entityId (memberId) is required" });
       const status = (data.payload as any)?.status;
@@ -177,12 +260,19 @@ approvalsRouter.post("/:groupId/approvals", requireAuth, requireGroupAccess, asy
       const m = await prisma.groupMember.findFirst({ where: { id: data.entityId, groupId }, select: { id: true } });
       if (!m) return res.status(404).json({ error: "Member not found" });
     }
+    if (data.actionType === "BOOKS_CLOSE") {
+      const d = (data.payload as any)?.booksClosedThrough;
+      if (!d || Number.isNaN(new Date(d).getTime())) return res.status(400).json({ error: "payload.booksClosedThrough date is required" });
+    }
+    if (data.actionType === "BOOKS_REOPEN") {
+      // no extra payload required
+    }
 
     const approval = await (prisma as any).approvalRequest.create({
       data: {
         groupId,
         actionType: data.actionType,
-        entityType: data.actionType === "CONTRIBUTION_REVERSAL" ? "Contribution" : "GroupMember",
+        entityType: data.actionType === "CONTRIBUTION_REVERSAL" ? "Contribution" : data.actionType === "JOURNAL_REVERSAL" ? "JournalEntry" : (data.actionType.startsWith("BOOKS_") ? "Group" : "GroupMember"),
         entityId: data.entityId || null,
         payload: JSON.stringify({ ...(data.payload || {}), reason: data.reason }),
         reason: data.reason,
