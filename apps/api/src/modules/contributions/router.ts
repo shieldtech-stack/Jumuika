@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "../../lib/prisma.js";
 import { requireAuth, requireGroupAccess, AuthedRequest, canManage, getMembership } from "../../middleware/auth.js";
 import { postJournalEntry, creditAccountForFundType } from "../ledger/service.js";
+import { logReminderDeliveries } from "../../lib/reminderDelivery.js";
 
 export const contributionsRouter = Router();
 
@@ -14,6 +15,53 @@ function currentPeriod(d = new Date()) {
 
 function makeRef(prefix: string) {
   return `${prefix}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+}
+
+function dueDateForPeriod(periodLabel: string, dueDay?: string | null) {
+  const [yStr, mStr] = periodLabel.split("-");
+  const y = Number(yStr); const m = Number(mStr);
+  if (!y || !m) return null;
+  const dayNum = Math.max(1, Math.min(28, Number(String(dueDay || "").replace(/[^0-9]/g, "")) || 28));
+  return new Date(Date.UTC(y, m - 1, dayNum, 23, 59, 59));
+}
+
+function isObligationOverdue(o: any, plan: any, now = new Date()) {
+  if (o.status === "PAID" || o.status === "WAIVED") return false;
+  const due = o.dueDate ? new Date(o.dueDate) : dueDateForPeriod(o.periodLabel, plan?.dueDay);
+  if (!due || Number.isNaN(due.getTime())) return false;
+  const graceMs = Math.max(0, Number(plan?.graceDays || 0)) * 24 * 60 * 60 * 1000;
+  return now.getTime() > (due.getTime() + graceMs);
+}
+
+async function ensurePeriodObligations(groupId: string, periodLabel: string) {
+  const [members, plans] = await Promise.all([
+    prisma.groupMember.findMany({ where: { groupId, status: "ACTIVE" }, select: { id: true } }),
+    prisma.contributionPlan.findMany({ where: { groupId, isActive: true } }),
+  ]);
+  let created = 0;
+  for (const plan of plans) {
+    const dueDate = dueDateForPeriod(periodLabel, (plan as any).dueDay);
+    for (const m of members) {
+      const existing = await prisma.contributionObligation.findUnique({
+        where: { planId_memberId_periodLabel: { planId: plan.id, memberId: m.id, periodLabel } },
+        select: { id: true },
+      });
+      if (existing) continue;
+      await prisma.contributionObligation.create({
+        data: {
+          groupId,
+          planId: plan.id,
+          memberId: m.id,
+          periodLabel,
+          dueDate,
+          amountDue: plan.amountType === "FIXED" ? plan.amount : 0,
+          status: "DUE",
+        },
+      });
+      created++;
+    }
+  }
+  return { created, members: members.length, plans: plans.length };
 }
 
 const planSchema = z.object({
@@ -119,19 +167,20 @@ contributionsRouter.get("/:groupId/obligations", requireAuth, requireGroupAccess
     const groupId = (req as any).groupId as string;
     const period = (req.query.period as string) || currentPeriod();
     // Ensure obligations exist for all active members for active plans for this period (MVP convenience)
-    const [members, plans] = await Promise.all([
-      prisma.groupMember.findMany({ where: { groupId, status: "ACTIVE" }, select: { id: true } }),
-      prisma.contributionPlan.findMany({ where: { groupId, isActive: true }, select: { id: true, amount: true, amountType: true, isMandatory: true } }),
-    ]);
-    for (const plan of plans) {
-      for (const m of members) {
-        await prisma.contributionObligation.upsert({
-          where: { planId_memberId_periodLabel: { planId: plan.id, memberId: m.id, periodLabel: period } },
-          update: {},
-          create: { groupId, planId: plan.id, memberId: m.id, periodLabel: period, amountDue: plan.amountType === "FIXED" ? plan.amount : 0, status: "DUE" },
-        });
+    await ensurePeriodObligations(groupId, period);
+
+    // Mark overdue obligations (no penalty posting; status/reminder metadata only for MVP)
+    const now = new Date();
+    const pending = await prisma.contributionObligation.findMany({
+      where: { groupId, periodLabel: period, status: { in: ["DUE", "PARTIAL"] } },
+      include: { plan: true },
+    });
+    for (const o of pending as any[]) {
+      if (isObligationOverdue(o, o.plan, now)) {
+        await prisma.contributionObligation.update({ where: { id: o.id }, data: { status: "OVERDUE", dueDate: o.dueDate || dueDateForPeriod(period, o.plan?.dueDay) } }).catch(() => null);
       }
     }
+
     const obligations = await prisma.contributionObligation.findMany({
       where: { groupId, periodLabel: period },
       include: {
@@ -141,6 +190,128 @@ contributionsRouter.get("/:groupId/obligations", requireAuth, requireGroupAccess
       orderBy: [{ plan: { name: "asc" } }, { member: { user: { name: "asc" } } }],
     });
     res.json({ period, obligations });
+  } catch (err) { next(err); }
+});
+
+const generateSchema = z.object({ periodLabel: z.string().optional() });
+
+contributionsRouter.post("/:groupId/contribution-cycles/generate", requireAuth, requireGroupAccess, async (req: AuthedRequest, res, next) => {
+  try {
+    if (!canManage(req)) return res.status(403).json({ error: "Insufficient permissions" });
+    const groupId = (req as any).groupId as string;
+    const body = generateSchema.safeParse(req.body || {});
+    const periodLabel = (body.success && body.data.periodLabel) ? body.data.periodLabel : currentPeriod();
+    const result = await runContributionCycleGeneration({ groupId, actorId: req.user!.id, periodLabel });
+    res.json(result);
+  } catch (err) { next(err); }
+});
+
+const scanSchema = z.object({
+  periodLabel: z.string().optional(),
+  applyPenalties: z.boolean().optional(),
+  sendReminders: z.boolean().optional().default(true),
+  forceResend: z.boolean().optional().default(false),
+  cooldownHours: z.number().int().min(0).max(168).optional(),
+});
+
+export async function runContributionReminderScan(args: {
+  groupId: string;
+  actorId?: string | null;
+  periodLabel?: string;
+  applyPenalties?: boolean;
+  sendReminders?: boolean;
+  forceResend?: boolean;
+  cooldownHours?: number;
+}) {
+  const periodLabel = args.periodLabel || currentPeriod();
+  const applyPenalties = !!args.applyPenalties;
+  const sendReminders = args.sendReminders !== false;
+  const forceResend = !!args.forceResend;
+  const cooldownHours = Math.max(0, Number(args.cooldownHours ?? process.env.REMINDER_COOLDOWN_HOURS ?? 24));
+  await ensurePeriodObligations(args.groupId, periodLabel);
+  const now = new Date();
+  const obligations = await prisma.contributionObligation.findMany({
+    where: { groupId: args.groupId, periodLabel, status: { in: ["DUE", "PARTIAL", "OVERDUE"] } },
+    include: { plan: true, member: { include: { user: { select: { name: true, phone: true } } } } },
+  });
+  let overdueMarked = 0;
+  let remindersMarked = 0;
+  let penaltiesApplied = 0;
+  let remindersSkippedCooldown = 0;
+  const reminders: any[] = [];
+
+  for (const o of obligations as any[]) {
+    const overdue = isObligationOverdue(o, o.plan, now);
+    const dueDate = o.dueDate || dueDateForPeriod(periodLabel, o.plan?.dueDay);
+    if (overdue) {
+      const shouldApplyPenalty = applyPenalties && Number(o.plan?.penaltyAmount || 0) > 0 && !o.penaltyAppliedAt;
+      const nextAmountDue = shouldApplyPenalty ? (o.amountDue + Number(o.plan.penaltyAmount || 0)) : o.amountDue;
+      const lastReminderAt = o.lastReminderAt ? new Date(o.lastReminderAt) : null;
+      const recentlyReminded = !!lastReminderAt && cooldownHours > 0 && (now.getTime() - lastReminderAt.getTime()) < cooldownHours * 60 * 60 * 1000;
+      const shouldSendReminder = sendReminders && (!recentlyReminded || forceResend);
+
+      await prisma.contributionObligation.update({
+        where: { id: o.id },
+        data: {
+          status: "OVERDUE",
+          dueDate,
+          ...(shouldSendReminder ? { lastReminderAt: now } : {}),
+          ...(shouldApplyPenalty ? { penaltyAppliedAt: now, penaltyAmountApplied: (o.penaltyAmountApplied || 0) + Number(o.plan.penaltyAmount || 0), amountDue: nextAmountDue } : {}),
+        },
+      });
+      if (o.status !== "OVERDUE") overdueMarked++;
+      if (shouldApplyPenalty) penaltiesApplied++;
+      if (shouldSendReminder) {
+        remindersMarked++;
+        reminders.push({
+          obligationId: o.id,
+          memberId: o.memberId,
+          memberName: o.member?.user?.name,
+          phone: o.member?.user?.phone,
+          planName: o.plan?.name,
+          periodLabel,
+          amountDue: nextAmountDue,
+          amountPaid: o.amountPaid,
+          outstanding: Math.max(0, nextAmountDue - o.amountPaid),
+          penaltyAppliedNow: shouldApplyPenalty ? Number(o.plan.penaltyAmount || 0) : 0,
+          message: `Reminder: ${o.member?.user?.name}, your ${o.plan?.name} contribution for ${periodLabel} is overdue. Outstanding KES ${Math.max(0, nextAmountDue - o.amountPaid)}.`,
+        });
+      } else if (sendReminders && recentlyReminded) {
+        remindersSkippedCooldown++;
+      }
+    }
+  }
+
+  const delivery = reminders.length > 0 ? await logReminderDeliveries({ groupId: args.groupId, reminders }) : { channel: sendReminders ? "LOG" : "SKIPPED", count: 0, results: [] };
+
+  await prisma.auditLog.create({
+    data: { groupId: args.groupId, actorId: args.actorId || null, action: "CONTRIBUTION_REMINDER_SCAN_RUN", entityType: "Group", entityId: args.groupId, metadata: JSON.stringify({ periodLabel, applyPenalties, sendReminders, forceResend, cooldownHours, overdueMarked, remindersMarked, remindersSkippedCooldown, penaltiesApplied, deliveryCount: delivery.count, deliveryChannel: (delivery as any).channel }) },
+  });
+
+  return { ok: true, periodLabel, applyPenalties, sendReminders, forceResend, cooldownHours, overdueMarked, remindersMarked, remindersSkippedCooldown, penaltiesApplied, reminders, delivery };
+}
+
+export async function runContributionCycleGeneration(args: { groupId: string; actorId?: string | null; periodLabel?: string }) {
+  const periodLabel = args.periodLabel || currentPeriod();
+  const result = await ensurePeriodObligations(args.groupId, periodLabel);
+  await prisma.auditLog.create({
+    data: { groupId: args.groupId, actorId: args.actorId || null, action: "CONTRIBUTION_CYCLE_GENERATED", entityType: "Group", entityId: args.groupId, metadata: JSON.stringify({ periodLabel, ...result, via: args.actorId ? "MANUAL" : "SCHEDULER" }) },
+  });
+  return { ok: true, periodLabel, ...result };
+}
+
+contributionsRouter.post("/:groupId/contribution-reminders/scan", requireAuth, requireGroupAccess, async (req: AuthedRequest, res, next) => {
+  try {
+    if (!canManage(req)) return res.status(403).json({ error: "Insufficient permissions" });
+    const groupId = (req as any).groupId as string;
+    const body = scanSchema.safeParse(req.body || {});
+    const periodLabel = (body.success && body.data.periodLabel) ? body.data.periodLabel : currentPeriod();
+    const applyPenalties = body.success ? !!body.data.applyPenalties : false;
+    const sendReminders = body.success ? body.data.sendReminders !== false : true;
+    const forceResend = body.success ? !!body.data.forceResend : false;
+    const cooldownHours = body.success ? body.data.cooldownHours : undefined;
+    const result = await runContributionReminderScan({ groupId, actorId: req.user!.id, periodLabel, applyPenalties, sendReminders, forceResend, cooldownHours });
+    res.json(result);
   } catch (err) { next(err); }
 });
 
@@ -340,6 +511,20 @@ contributionsRouter.post("/:groupId/contributions/:contributionId/reverse", requ
     });
 
     res.status(202).json({ ok: true, approvalRequired: true, message: "Reversal submitted for maker-checker approval.", approval });
+  } catch (err) { next(err); }
+});
+
+contributionsRouter.get("/:groupId/reminder-logs", requireAuth, requireGroupAccess, async (req: AuthedRequest, res, next) => {
+  try {
+    if (!canManage(req)) return res.status(403).json({ error: "Insufficient permissions" });
+    const groupId = (req as any).groupId as string;
+    const logs = await (prisma as any).reminderDeliveryLog.findMany({
+      where: { groupId },
+      include: { member: { include: { user: { select: { name: true, phone: true } } } }, obligation: { select: { id: true, periodLabel: true, status: true } } },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    });
+    res.json({ logs });
   } catch (err) { next(err); }
 });
 

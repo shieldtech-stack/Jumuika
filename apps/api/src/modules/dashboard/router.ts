@@ -58,6 +58,15 @@ dashboardRouter.get("/:groupId/dashboard", requireAuth, requireGroupAccess, asyn
     const totalDue = myObligations.filter((o) => o.status !== "PAID" && o.status !== "WAIVED").reduce((s, o) => s + Math.max(0, o.amountDue - o.amountPaid), 0);
     const collectedThisPeriod = obligations.reduce((s, o) => s + o.amountPaid, 0);
     const expectedThisPeriod = obligations.reduce((s, o) => s + o.amountDue, 0);
+    const now = new Date();
+    const overdueCount = obligations.filter((o: any) => {
+      if (o.status === "PAID" || o.status === "WAIVED") return false;
+      if (o.status === "OVERDUE") return true;
+      const due = o.dueDate ? new Date(o.dueDate) : null;
+      if (!due) return (o.amountPaid < o.amountDue);
+      const graceMs = Math.max(0, Number(o.plan?.graceDays || 0)) * 24 * 60 * 60 * 1000;
+      return now.getTime() > (due.getTime() + graceMs) && o.amountPaid < o.amountDue;
+    }).length;
 
     const myContributionsTotal = await prisma.contribution.aggregate({
       where: { groupId, memberId: membership.id, status: "CONFIRMED" },
@@ -75,6 +84,7 @@ dashboardRouter.get("/:groupId/dashboard", requireAuth, requireGroupAccess, asyn
         expectedThisPeriod,
         outstandingThisPeriod: Math.max(0, expectedThisPeriod - collectedThisPeriod),
         myOutstanding: totalDue,
+        overdueCount,
         myContributionsTotal: myContributionsTotal._sum.amount || 0,
       },
       fundBalances,

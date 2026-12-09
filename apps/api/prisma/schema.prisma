@@ -49,6 +49,7 @@ model Group {
   journalEntries          JournalEntry[]
   auditLogs               AuditLog[]
   approvalRequests        ApprovalRequest[]
+  reminderDeliveryLogs    ReminderDeliveryLog[]
 }
 
 model Role {
@@ -95,6 +96,7 @@ model GroupMember {
 
   obligations   ContributionObligation[]
   contributions Contribution[]
+  reminderDeliveryLogs ReminderDeliveryLog[]
 
   @@unique([groupId, userId])
   @@unique([groupId, memberNo])
@@ -184,6 +186,9 @@ model ContributionObligation {
   amountDue   Int
   amountPaid  Int       @default(0)
   status      String    @default("DUE") // DUE, PARTIAL, PAID, WAIVED, OVERDUE
+  penaltyAppliedAt DateTime?
+  penaltyAmountApplied Int @default(0)
+  lastReminderAt DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -191,6 +196,7 @@ model ContributionObligation {
   plan          ContributionPlan @relation(fields: [planId], references: [id])
   member        GroupMember    @relation(fields: [memberId], references: [id])
   contributions Contribution[]
+  reminderDeliveryLogs ReminderDeliveryLog[]
 
   @@unique([planId, memberId, periodLabel])
 }
@@ -298,6 +304,28 @@ model AuditLog {
   actor User?  @relation("AuditActor", fields: [actorId], references: [id])
 }
 
+model ReminderDeliveryLog {
+  id            String   @id @default(cuid())
+  groupId       String
+  obligationId  String?
+  memberId      String?
+  channel       String   @default("LOG") // LOG, WEBHOOK
+  destination   String?
+  message       String
+  payload       String   @default("{}") // JSON
+  status        String   @default("LOGGED") // LOGGED, SENT, FAILED, SKIPPED
+  providerRef   String?
+  error         String?
+  createdAt     DateTime @default(now())
+
+  group      Group                   @relation(fields: [groupId], references: [id])
+  obligation ContributionObligation? @relation(fields: [obligationId], references: [id])
+  member     GroupMember?            @relation(fields: [memberId], references: [id])
+
+  @@index([groupId, createdAt])
+  @@index([obligationId])
+}
+
 model ApprovalRequest {
   id           String   @id @default(cuid())
   groupId      String
@@ -321,3 +349,36 @@ model ApprovalRequest {
   @@index([groupId, status, createdAt])
 }
 
+
+
+model IdempotencyKey {
+  id           String   @id @default(cuid())
+  scope        String
+  key          String
+  userId       String?
+  method       String
+  path         String
+  bodyHash     String
+  statusCode   Int?
+  responseBody String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([scope, key])
+  @@index([userId])
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  groupId   String?
+  userId    String?
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([groupId])
+  @@index([userId])
+}

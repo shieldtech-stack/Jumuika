@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
+import { getSyncState, initSync, subscribeSync, syncQueuedMutations } from "../sync";
+import { ensurePushSubscription } from "../push";
 import type { User, Membership, Contribution, Obligation, Plan } from "../types";
 
 type Props = { user: User; memberships: Membership[]; onLogout: () => void; refreshMe: () => Promise<void> };
@@ -12,6 +14,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [sync, setSync] = useState(getSyncState());
 
   const [dashboard, setDashboard] = useState<any>(null);
   const [plans, setPlans] = useState<Plan[]>([]);
@@ -69,6 +72,13 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
   const [inviteMode, setInviteMode] = useState(false);
   const [addingMember, setAddingMember] = useState(false);
 
+  // contribution cycle/reminders
+  const [cyclePeriod, setCyclePeriod] = useState(() => new Date().toISOString().slice(0,7));
+  const [runningCycle, setRunningCycle] = useState(false);
+  const [runningReminderScan, setRunningReminderScan] = useState(false);
+  const [reminderLogs, setReminderLogs] = useState<any[]>([]);
+  const [loadingReminderLogs, setLoadingReminderLogs] = useState(false);
+
   // create group form
   const [newGroupName, setNewGroupName] = useState("");
   const [newGroupLocation, setNewGroupLocation] = useState("");
@@ -94,6 +104,19 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
   const canManage = ["admin","treasurer","chairperson","secretary","accountant"].includes(roleName);
 
   useEffect(() => { if (!groupId && activeMemberships[0]) setGroupId(activeMemberships[0].groupId); }, [activeMemberships, groupId]);
+
+  async function loadReminderLogs() {
+    if (!groupId) return;
+    setLoadingReminderLogs(true);
+    try {
+      const r = await api<any>(`/api/groups/${groupId}/reminder-logs`);
+      setReminderLogs(r.logs || []);
+    } catch {
+      // non-fatal
+    } finally {
+      setLoadingReminderLogs(false);
+    }
+  }
 
   async function loadAll() {
     if (!groupId) return;
@@ -144,6 +167,8 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
   }
 
   useEffect(() => { loadAll(); /* eslint-disable-next-line */ }, [groupId, statementMemberId]);
+  useEffect(() => { if (groupId && canManage) loadReminderLogs().catch(() => null); }, [groupId, canManage]);
+  useEffect(() => { initSync(); const unsub = subscribeSync(setSync); return () => { unsub(); }; }, []);
 
   useEffect(() => {
     if (!groupId || tab !== 'ledger') return;
@@ -197,9 +222,9 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
     if (!groupId) return;
     setError(null); setNotice(null);
     try {
-      await api<any>(`/api/groups/${groupId}/contribution-plans/${plan.id}`, { method: 'PATCH', body: JSON.stringify({ isActive: !plan.isActive }) });
-      setNotice(`Plan ${!plan.isActive ? 'activated' : 'deactivated'}.`);
-      await loadAll();
+      const r = await api<any>(`/api/groups/${groupId}/contribution-plans/${plan.id}`, { method: 'PATCH', body: JSON.stringify({ isActive: !plan.isActive }) });
+      setNotice(r?.queued ? 'Plan change saved offline and will sync when connection returns.' : `Plan ${!plan.isActive ? 'activated' : 'deactivated'}.`);
+      if (!r?.queued) await loadAll();
     } catch (e:any) { setError(e.message); }
   }
 
@@ -483,6 +508,31 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
     } catch (e: any) { setError(e.message); }
   }
 
+  async function generateContributionCycle() {
+    if (!groupId) return;
+    setRunningCycle(true); setError(null); setNotice(null);
+    try {
+      const r = await api<any>(`/api/groups/${groupId}/contribution-cycles/generate`, { method: 'POST', body: JSON.stringify({ periodLabel: cyclePeriod }) });
+      setNotice(`Obligations generated for ${r.periodLabel}. Created: ${r.created}, Active members: ${r.members}, Active plans: ${r.plans}.`);
+      await loadAll();
+    } catch (e:any) { setError(e.message); } finally { setRunningCycle(false); }
+  }
+
+  async function scanContributionReminders(applyPenalties = false) {
+    if (!groupId) return;
+    if (applyPenalties) {
+      const ok = window.confirm('Apply configured plan penalties to overdue obligations for this period? This increases amount due (no ledger posting).');
+      if (!ok) return;
+    }
+    setRunningReminderScan(true); setError(null); setNotice(null);
+    try {
+      const r = await api<any>(`/api/groups/${groupId}/contribution-reminders/scan`, { method: 'POST', body: JSON.stringify({ periodLabel: cyclePeriod, applyPenalties }) });
+      const preview = (r.reminders || []).slice(0,3).map((x:any)=>`${x.memberName}: ${x.planName} (KES ${x.outstanding})`).join(' | ');
+      setNotice(`Reminder scan complete for ${r.periodLabel}. Overdue marked: ${r.overdueMarked}, reminders: ${r.remindersMarked}, penalties applied: ${r.penaltiesApplied}.${preview ? ' Preview: ' + preview : ''}`);
+      await loadAll();
+    } catch (e:any) { setError(e.message); } finally { setRunningReminderScan(false); }
+  }
+
   function prefillPayment(ob: any) {
     setPayMemberId(ob.member?.id || '');
     setPayPlanId(ob.plan?.id || '');
@@ -533,7 +583,20 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
       </header>
 
       <div className="max-w-7xl mx-auto px-4 py-5">
-        {error && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+        {(!sync.online || sync.pending > 0 || sync.syncing || sync.lastError) && (
+          <div className={`mb-4 rounded-xl border px-4 py-3 text-sm ${!sync.online ? 'border-amber-200 bg-amber-50 text-amber-900' : sync.lastError ? 'border-red-200 bg-red-50 text-red-700' : 'border-blue-200 bg-blue-50 text-blue-900'}`}>
+            <div className="flex flex-wrap items-center gap-2 justify-between">
+              <div>
+                {!sync.online ? 'Offline mode: changes will be queued and synced when connection returns.' : sync.syncing ? 'Syncing queued changes...' : sync.lastError ? `Sync issue: ${sync.lastError}` : 'Queued changes waiting to sync.'}
+                {sync.pending > 0 && <span className="ml-2 font-semibold">Pending: {sync.pending}</span>}
+              </div>
+              <div className="flex items-center gap-2">
+                <button onClick={() => syncQueuedMutations().catch(()=>null)} className="px-2.5 py-1.5 rounded-lg border border-current/20 hover:bg-white/40">Sync now</button>
+              </div>
+            </div>
+          </div>
+        )}
+                {error && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
         {notice && <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div>}
 
         {invitedMemberships.length > 0 && (
@@ -582,7 +645,8 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                   {k==='approvals' && approvals.filter((a:any)=>a.status==='PENDING').length>0 && <span className="ml-2 inline-flex items-center justify-center min-w-5 h-5 px-1 rounded-full bg-amber-100 text-amber-900 text-[10px]">{approvals.filter((a:any)=>a.status==='PENDING').length}</span>}
                 </button>
               ))}
-              <button onClick={loadAll} className="ml-auto px-4 py-2 rounded-xl text-sm font-medium border border-slate-200 bg-white hover:bg-slate-50">{loading?"Refreshing...":"Refresh"}</button>
+              <button onClick={async()=>{ try { const r:any = await ensurePushSubscription(groupId); setNotice(r?.subscribed ? 'Push notifications enabled on this device.' : (r?.reason || 'Push not enabled.')); } catch(e:any){ setError(e.message); } }} className="px-4 py-2 rounded-xl text-sm font-medium border border-slate-200 bg-white hover:bg-slate-50">Enable notifications</button>
+                            <button onClick={loadAll} className="ml-auto px-4 py-2 rounded-xl text-sm font-medium border border-slate-200 bg-white hover:bg-slate-50">{loading?"Refreshing...":"Refresh"}</button>
             </div>
 
             {tab === "dashboard" && (
@@ -601,10 +665,11 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                 <div className="bg-gradient-to-r from-emerald-800 to-emerald-600 rounded-2xl p-5 text-white">
                   <div className="text-emerald-100 text-sm">{group?.name || "Group"}{group?.location ? ` â€¢ ${group.location}` : ""}</div>
                   <div className="mt-1 text-2xl font-bold">Group overview</div>
-                  <div className="mt-4 grid grid-cols-2 md:grid-cols-4 gap-3">
+                  <div className="mt-4 grid grid-cols-2 md:grid-cols-5 gap-3">
                     <Stat label="Cash / M-Pesa balance" value={fmtKsh(summary?.cashBalance || 0)} />
                     <Stat label="Collected (period)" value={fmtKsh(summary?.collectedThisPeriod || 0)} />
                     <Stat label="Outstanding (period)" value={fmtKsh(summary?.outstandingThisPeriod || 0)} />
+                    <Stat label="Overdue obligations" value={String(summary?.overdueCount ?? 0)} />
                     <Stat label="My contributions (total)" value={fmtKsh(summary?.myContributionsTotal || 0)} />
                   </div>
                 </div>
@@ -741,7 +806,48 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                   </Card>
                 </div>
 
-                <Card title="Obligations (current period)" subtitle="What members owe vs paid (plan â†’ obligation â†’ contribution â†’ journal)">
+                <Card title="Obligations (current period)" subtitle="What members owe vs paid (plan -> obligation -> contribution -> journal)">
+                  {canManage && (
+                    <div className="mb-4 flex flex-wrap items-end gap-2 border border-slate-200 rounded-xl p-3 bg-slate-50">
+                      <label className="block text-sm">
+                        <span className="text-slate-700">Cycle period</span>
+                        <input type="month" value={cyclePeriod} onChange={e=>setCyclePeriod(e.target.value)} className="mt-1 rounded-xl border border-slate-300 px-3 py-2 bg-white" />
+                      </label>
+                      <button onClick={generateContributionCycle} disabled={runningCycle || !cyclePeriod} className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm hover:bg-slate-100 disabled:opacity-60">{runningCycle ? 'Generating...' : 'Generate obligations'}</button>
+                      <button onClick={()=>scanContributionReminders(false)} disabled={runningReminderScan || !cyclePeriod} className="px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-sm hover:bg-amber-100 disabled:opacity-60">{runningReminderScan ? 'Scanning...' : 'Scan reminders / mark overdue'}</button>
+                      <button onClick={()=>scanContributionReminders(true)} disabled={runningReminderScan || !cyclePeriod} className="px-3 py-2 rounded-lg border border-rose-300 bg-rose-50 text-rose-900 text-sm hover:bg-rose-100 disabled:opacity-60">{runningReminderScan ? 'Scanning...' : 'Apply penalties + scan'}</button>
+                      <div className="text-xs text-slate-500">Penalties are recorded on obligations (no automatic ledger posting in this MVP). Reminders are logged/delivered via configured channel (webhook/log) with cooldown.</div>
+                    </div>
+                  )}
+                  {canManage && (
+                    <div className="mb-4 border border-slate-200 rounded-xl p-3">
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <div>
+                          <div className="text-sm font-medium text-slate-800">Reminder delivery log</div>
+                          <div className="text-xs text-slate-500">Recent reminder deliveries/log entries for this group.</div>
+                        </div>
+                        <button onClick={()=>loadReminderLogs().catch((e:any)=>setError(e.message))} className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 hover:bg-slate-50">{loadingReminderLogs ? 'Loading...' : 'Refresh logs'}</button>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs">
+                          <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-2">When</th><th className="py-2 pr-2">Member</th><th className="py-2 pr-2">Period</th><th className="py-2 pr-2">Channel</th><th className="py-2 pr-2">Status</th><th className="py-2 pr-2">Message</th></tr></thead>
+                          <tbody>
+                            {reminderLogs.slice(0,10).map((l:any)=>(
+                              <tr key={l.id} className="border-b last:border-0 align-top">
+                                <td className="py-2 pr-2 whitespace-nowrap">{new Date(l.createdAt).toLocaleString()}</td>
+                                <td className="py-2 pr-2">{l.member?.user?.name || '-'}</td>
+                                <td className="py-2 pr-2">{l.obligation?.periodLabel || '-'}</td>
+                                <td className="py-2 pr-2">{l.channel}</td>
+                                <td className="py-2 pr-2"><span className={`px-1.5 py-0.5 rounded ${l.status==='SENT'?'bg-emerald-100 text-emerald-800':l.status==='FAILED'?'bg-red-100 text-red-800':l.status==='SKIPPED'?'bg-amber-100 text-amber-800':'bg-slate-100 text-slate-700'}`}>{l.status}</span></td>
+                                <td className="py-2 pr-2 text-slate-600">{l.message}</td>
+                              </tr>
+                            ))}
+                            {reminderLogs.length===0 && <tr><td className="py-3 text-slate-500" colSpan={6}>No reminder logs yet.</td></tr>}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm">
                       <thead><tr className="text-left text-slate-500 border-b"><th className="py-2 pr-3">Member</th><th className="py-2 pr-3">Plan</th><th className="py-2 pr-3">Period</th><th className="py-2 pr-3">Due</th><th className="py-2 pr-3">Paid</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">Action</th></tr></thead>

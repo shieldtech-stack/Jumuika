@@ -10,6 +10,7 @@
     "build:api": "npm run build -w apps/api",
     "build:web": "npm run build -w apps/web",
     "db:setup": "npm run db:setup -w apps/api",
-    "db:seed": "npm run db:seed -w apps/api"
+    "db:seed": "npm run db:seed -w apps/api",
+    "jobs:contribution-cycle": "npm run jobs:contribution-cycle -w apps/api"
   }
 }

@@ -100,8 +100,9 @@ Legend: **Built** = implemented in MVP; **Partial** = some foundation exists; **
 - SQLite used for local dev; blueprint recommends PostgreSQL.
 - Express used (lightweight) instead of recommended NestJS modular backend.
 - Permission model is role-name based in code, not fully configurable permission-engine enforcement.
-- Obligation generation is on-demand when obligations are fetched (MVP convenience), not a full scheduled engine.
-- PWA is not implemented beyond basic web responsiveness/theme color.
+- Obligation generation is available on-demand and via manager-triggered/schedulable API endpoints (idempotent generate/scan). No background job runner/cron worker is wired in-process yet.
+- Reminders/penalties are MVP-level: overdue status + reminder scan timestamps + optional penalty amount applied to obligation amountDue; no SMS/WhatsApp delivery and no automatic penalty ledger posting.
+- PWA is baseline only (manifest/service worker/app-shell cache), not full offline mutation sync/push.
 
 ## 5. Known Gaps / Risks
 
@@ -151,4 +152,36 @@ Implemented (typechecked: API + web):
 - **PWA baseline:** added web manifest, app icon, service worker (app-shell/static asset cache; API bypass) and production SW registration. This is installable/basic offline-shell only (no offline mutation sync/push).
 - **Period close (MVP workflow):** `Group.booksClosedThrough` remains the posting guard. Close/reopen now goes through maker-checker approvals (request/approve in UI), with audit actions (`BOOKS_CLOSED`/`BOOKS_REOPENED`). Manual/journal reversal requests and manual postings are blocked on/before the closed-through date.
 - **Member profile/lifecycle (partial):** `GroupMember` now stores `nationalId`, next-of-kin, beneficiary (name/phone/relation), notes, and exit-settlement fields (schema synced). Add-member/invite UI captures profile fields; managers can edit profile fields; Members tab shows profile summary/history. Exit settlement can be recorded for EXITED members (`POST /api/groups/:groupId/members/:memberId/exit-settlement`, audited).
-- **Still deferred/not built:** M-Pesa STK/PayBill integration (manual recording remains active), maker-checker approvals, period reopen/close workflow with approvals, scheduled obligation/penalty engine, full offline mutation sync/push, loans/savings/MGR/welfare workflows, PDF/Excel full report suite, 2FA/production hardening, invitations/beneficiary/exit-settlement workflows.
+- **Still deferred/not built:** M-Pesa STK/PayBill integration (manual recording remains active), loans/savings/MGR/welfare workflows, PDF/Excel full report suite, 2FA/production hardening, full member onboarding/exit workflow (applications/approvals/dependants/death/clearance payout posting), SMS/WhatsApp provider integration for reminders (webhook/log hook exists).
+
+
+## 10. Progress Update (2026-12-09)
+
+Implemented (typechecked: API + web; Prisma schema synced):
+
+- **Scheduled/schedulable contribution cycle generation (MVP):** added manager endpoint `POST /api/groups/:groupId/contribution-cycles/generate` (optional `periodLabel`) to idempotently create DUE obligations for active members across active plans for a period. Uses plan `dueDay`/`graceDays` and stores `dueDate` on obligations.
+- **Overdue/grace handling:** obligations GET now ensures period obligations exist and marks overdue obligations as `OVERDUE` when past due date + grace period (status update only). Dashboard summary now includes `overdueCount`.
+- **Reminder/penalty scan (MVP automation hook):** added manager endpoint `POST /api/groups/:groupId/contribution-reminders/scan` (optional `periodLabel`, `applyPenalties`, `sendReminders`, `forceResend`, `cooldownHours`). Scan marks overdue, stamps `lastReminderAt`, returns reminder payloads (name/phone/plan/outstanding/message preview), and can optionally apply configured plan penalty once (`penaltyAppliedAt`, `penaltyAmountApplied`, increases `amountDue`). Audited as `CONTRIBUTION_CYCLE_GENERATED` / `CONTRIBUTION_REMINDER_SCAN_RUN`.
+- **Reminder delivery/logging (MVP):** added `ReminderDeliveryLog` (Prisma) + delivery helper. Scan can log reminders to console/DB and optionally POST to a configured webhook (`REMINDER_WEBHOOK_URL`, optional `REMINDER_WEBHOOK_SECRET`). Cooldown prevents repeat reminder spam (`REMINDER_COOLDOWN_HOURS`, default 24). Manager endpoint `GET /api/groups/:groupId/reminder-logs` and Contributions-tab log table added.
+- **Scheduler/worker hooks:** added optional in-process scheduler (disabled by default) via env (`SCHEDULER_ENABLED`, interval/penalty/reminder flags) started from API boot. Added runnable job command for external cron/Task Scheduler: `npm run jobs:contribution-cycle` (root) / `npm run jobs:contribution-cycle -w apps/api -- --period YYYY-MM [--groupId ...] [--apply-penalties] [--no-send-reminders] [--force-resend] [--cooldown-hours N]`.
+- **UI:** Contributions tab now has manager controls for cycle period (month), "Generate obligations", "Scan reminders / mark overdue", and "Apply penalties + scan" (confirm guard), plus a reminder delivery log table. Dashboard shows overdue obligation count.
+- **Important limits:** no BullMQ/Redis worker yet (single-process interval scheduler + external cron command only); no SMS/WhatsApp provider integration (webhook/log delivery hook only); penalties are applied to obligation balances (no automatic ledger/journal posting); no notification inbox/preferences.
+
+
+## 11. Status (Current)
+
+- **#3 Scheduled obligation generation + grace/penalty/reminder automation:** DONE (MVP) ? includes schedulable API endpoints, reminder scan with cooldown/logging/webhook hook, optional in-process scheduler, and external cron/Task Scheduler command. See Section 10.
+- **#4 PWA offline mutation queue/sync + push:** DONE (MVP baseline). Implemented local offline mutation queue (localStorage) for non-GET API calls, auto replay on reconnect/boot/manual "Sync now", sync status banner/UI, idempotency-key replay support on API (`IdempotencyKey` + middleware), and push wiring baseline (service worker push/notificationclick handlers, client subscription API, server subscription/VAPID-public-key endpoints).
+- **Recommended next implementation:** #4 (PWA offline mutation queue/sync + push), then production-hardening (Postgres migration, auth/rate limiting, tests/CI, backup/restore).
+
+
+## 12. Progress Update (2026-12-09, #4 PWA Offline/Push MVP)
+
+Implemented (typechecked: API + web; Prisma schema synced):
+
+- **Offline mutation queue (web):** `apps/web/src/offlineQueue.ts` stores queued non-GET API mutations in localStorage. `apps/web/src/api.ts` queues mutations when offline or network fetch fails and returns a queued response (`{ queued: true }`) so UI can continue gracefully.
+- **Sync/replay:** `apps/web/src/sync.ts` replays queued mutations on boot, when connection returns, and via manual "Sync now". Uses `x-idempotency-key` per queued item; drops obvious validation/conflict/permission errors; keeps retryable network/server failures queued.
+- **Sync UI:** `AppShell` shows offline/sync/pending/error banner, pending count, and manual "Sync now". Key mutations show "saved offline..." notices when queued.
+- **Idempotency (API):** added `IdempotencyKey` Prisma model + `apps/api/src/middleware/idempotency.ts` (wired in `apps/api/src/index.ts`) to replay stored JSON responses for repeated `x-idempotency-key` requests (same method/path/user/body hash).
+- **Push baseline wiring:** service worker (`apps/web/public/sw.js`) now handles `push` and `notificationclick`; web client (`apps/web/src/push.ts`) requests permission, subscribes via PushManager (when VAPID key configured), and registers subscription with API. API endpoints: `GET /api/push/vapid-public-key`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe` (`apps/api/src/modules/push/router.ts`), with `PushSubscription` Prisma model.
+- **Limits:** no Background Sync API/service-worker mutation queue; localStorage queue is same-device/browser only and not encrypted; conflict resolution is basic (drop obvious 4xx validation/conflicts, retry others); no server-side web-push send job/VAPID key generation yet (subscription/storage + SW receive wiring is ready).
