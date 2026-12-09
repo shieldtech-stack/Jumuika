@@ -75,6 +75,11 @@ model GroupMember {
   nationalId String?
   nextOfKinName String?
   nextOfKinPhone String?
+  beneficiaryName String?
+  beneficiaryPhone String?
+  beneficiaryRelation String?
+  exitSettledAt DateTime?
+  exitSettlementAmount Int?
   notes     String?
   status    String   @default("ACTIVE") // ACTIVE, SUSPENDED, EXITED
   statusReason String?

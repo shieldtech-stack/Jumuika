@@ -127,6 +127,9 @@ const addMemberSchema = z.object({
   nationalId: z.string().optional(),
   nextOfKinName: z.string().optional(),
   nextOfKinPhone: z.string().optional(),
+  beneficiaryName: z.string().optional(),
+  beneficiaryPhone: z.string().optional(),
+  beneficiaryRelation: z.string().optional(),
   notes: z.string().optional(),
 });
 
@@ -174,6 +177,9 @@ groupsRouter.post("/:groupId/members", requireAuth, requireGroupAccess, async (r
         nationalId: data.nationalId?.trim() || null,
         nextOfKinName: data.nextOfKinName?.trim() || null,
         nextOfKinPhone: data.nextOfKinPhone?.trim() || null,
+        beneficiaryName: data.beneficiaryName?.trim() || null,
+        beneficiaryPhone: data.beneficiaryPhone?.trim() || null,
+        beneficiaryRelation: data.beneficiaryRelation?.trim() || null,
         notes: data.notes?.trim() || null,
         status: "ACTIVE",
       },
@@ -195,6 +201,9 @@ const updateMemberSchema = z.object({
   nationalId: z.string().optional().nullable(),
   nextOfKinName: z.string().optional().nullable(),
   nextOfKinPhone: z.string().optional().nullable(),
+  beneficiaryName: z.string().optional().nullable(),
+  beneficiaryPhone: z.string().optional().nullable(),
+  beneficiaryRelation: z.string().optional().nullable(),
   notes: z.string().optional().nullable(),
   reason: z.string().trim().min(3).max(300).optional(),
 });
@@ -229,13 +238,16 @@ groupsRouter.patch("/:groupId/members/:memberId", requireAuth, requireGroupAcces
         ...(data.nationalId !== undefined ? { nationalId: data.nationalId?.trim() || null } : {}),
         ...(data.nextOfKinName !== undefined ? { nextOfKinName: data.nextOfKinName?.trim() || null } : {}),
         ...(data.nextOfKinPhone !== undefined ? { nextOfKinPhone: data.nextOfKinPhone?.trim() || null } : {}),
+        ...(data.beneficiaryName !== undefined ? { beneficiaryName: data.beneficiaryName?.trim() || null } : {}),
+        ...(data.beneficiaryPhone !== undefined ? { beneficiaryPhone: data.beneficiaryPhone?.trim() || null } : {}),
+        ...(data.beneficiaryRelation !== undefined ? { beneficiaryRelation: data.beneficiaryRelation?.trim() || null } : {}),
         ...(data.notes !== undefined ? { notes: data.notes?.trim() || null } : {}),
       },
       include: { user: { select: { id: true, name: true, phone: true, email: true } }, role: { select: { id: true, name: true } } },
     });
 
     await prisma.auditLog.create({
-      data: { groupId, actorId: req.user!.id, action: "MEMBER_UPDATED", entityType: "GroupMember", entityId: member.id, metadata: JSON.stringify({ memberNo: data.memberNo, nationalId: data.nationalId, nextOfKinName: data.nextOfKinName, nextOfKinPhone: data.nextOfKinPhone, notes: data.notes }) },
+      data: { groupId, actorId: req.user!.id, action: "MEMBER_UPDATED", entityType: "GroupMember", entityId: member.id, metadata: JSON.stringify({ memberNo: data.memberNo, nationalId: data.nationalId, nextOfKinName: data.nextOfKinName, nextOfKinPhone: data.nextOfKinPhone, beneficiaryName: data.beneficiaryName, beneficiaryPhone: data.beneficiaryPhone, beneficiaryRelation: data.beneficiaryRelation, notes: data.notes }) },
     });
     res.json({ member });
   } catch (err) { next(err); }
@@ -346,3 +358,94 @@ groupsRouter.post("/:groupId/funds", requireAuth, requireGroupAccess, async (req
 
 
 
+
+
+const exitSettlementSchema = z.object({
+  amount: z.number().int().min(0),
+  note: z.string().trim().max(500).optional(),
+});
+
+groupsRouter.post("/:groupId/members/:memberId/exit-settlement", requireAuth, requireGroupAccess, async (req: AuthedRequest, res, next) => {
+  try {
+    if (!canManage(req)) return res.status(403).json({ error: "Insufficient permissions" });
+    const groupId = (req as any).groupId as string;
+    const memberId = String(req.params.memberId);
+    const data = exitSettlementSchema.parse(req.body);
+    const existing = await prisma.groupMember.findFirst({ where: { id: memberId, groupId }, include: { user: { select: { name: true } } } });
+    if (!existing) return res.status(404).json({ error: "Member not found" });
+    if (existing.status !== "EXITED") return res.status(400).json({ error: "Exit settlement can only be recorded for EXITED members" });
+    const member = await prisma.groupMember.update({
+      where: { id: memberId },
+      data: { exitSettledAt: new Date(), exitSettlementAmount: data.amount },
+      include: { user: { select: { id: true, name: true, phone: true, email: true } }, role: { select: { id: true, name: true } } },
+    });
+    await prisma.auditLog.create({
+      data: { groupId, actorId: req.user!.id, action: "MEMBER_EXIT_SETTLED", entityType: "GroupMember", entityId: memberId, metadata: JSON.stringify({ amount: data.amount, note: data.note || null, memberName: existing.user?.name || null }) },
+    });
+    res.json({ member });
+  } catch (err) { next(err); }
+});
+
+
+const inviteSchema = z.object({
+  name: z.string().min(2),
+  phone: z.string().min(9),
+  email: z.string().email().optional().or(z.literal("")),
+  roleId: z.string().optional(),
+  memberNo: z.string().optional(),
+  nationalId: z.string().optional(),
+  nextOfKinName: z.string().optional(),
+  nextOfKinPhone: z.string().optional(),
+  beneficiaryName: z.string().optional(),
+  beneficiaryPhone: z.string().optional(),
+  beneficiaryRelation: z.string().optional(),
+});
+
+groupsRouter.post("/:groupId/invites", requireAuth, requireGroupAccess, async (req: AuthedRequest, res, next) => {
+  try {
+    if (!canManage(req)) return res.status(403).json({ error: "Insufficient permissions" });
+    const groupId = (req as any).groupId as string;
+    const data = inviteSchema.parse(req.body);
+    const phone = data.phone.trim();
+    const email = data.email?.trim() || null;
+
+    let user = await prisma.user.findUnique({ where: { phone } });
+    let tempPassword: string | null = null;
+    if (!user) {
+      tempPassword = Math.random().toString(36).slice(2, 10) + "A1";
+      const passwordHash = await bcrypt.hash(tempPassword, 10);
+      user = await prisma.user.create({ data: { name: data.name.trim(), phone, email, passwordHash } });
+    } else {
+      user = await prisma.user.update({ where: { id: user.id }, data: { name: user.name || data.name.trim(), email: user.email || email } });
+    }
+
+    const existingMember = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId, userId: user.id } } });
+    if (existingMember && existingMember.status !== "INVITED") return res.status(409).json({ error: "User is already a member of this group" });
+
+    const group = await prisma.group.findUnique({ where: { id: groupId } });
+    if (!group) return res.status(404).json({ error: "Group not found" });
+    let roleId = data.roleId || null;
+    if (!roleId) { const memberRole = await prisma.role.findFirst({ where: { groupId, name: "Member" } }); roleId = memberRole?.id || null; }
+    const count = await prisma.groupMember.count({ where: { groupId } });
+    const memberNo = data.memberNo?.trim() || `${group.accountPrefix || "MB"}-${String(count + 1).padStart(3, "0")}`;
+
+    const member = existingMember
+      ? await prisma.groupMember.update({ where: { id: existingMember.id }, data: { roleId, memberNo, status: "INVITED", statusReason: "Invited - pending acceptance", statusChangedAt: new Date(), statusChangedById: req.user!.id, nationalId: data.nationalId?.trim() || null, nextOfKinName: data.nextOfKinName?.trim() || null, nextOfKinPhone: data.nextOfKinPhone?.trim() || null, beneficiaryName: data.beneficiaryName?.trim() || null, beneficiaryPhone: data.beneficiaryPhone?.trim() || null, beneficiaryRelation: data.beneficiaryRelation?.trim() || null }, include: { user: { select: { id:true, name:true, phone:true, email:true } }, role: { select: { id:true, name:true } } } })
+      : await prisma.groupMember.create({ data: { groupId, userId: user.id, roleId, memberNo, status: "INVITED", statusReason: "Invited - pending acceptance", statusChangedAt: new Date(), statusChangedById: req.user!.id, nationalId: data.nationalId?.trim() || null, nextOfKinName: data.nextOfKinName?.trim() || null, nextOfKinPhone: data.nextOfKinPhone?.trim() || null, beneficiaryName: data.beneficiaryName?.trim() || null, beneficiaryPhone: data.beneficiaryPhone?.trim() || null, beneficiaryRelation: data.beneficiaryRelation?.trim() || null }, include: { user: { select: { id:true, name:true, phone:true, email:true } }, role: { select: { id:true, name:true } } } });
+
+    await prisma.auditLog.create({ data: { groupId, actorId: req.user!.id, action: "MEMBER_INVITED", entityType: "GroupMember", entityId: member.id, metadata: JSON.stringify({ userId: user.id, phone, memberNo }) } });
+    res.status(201).json({ member, tempPassword, note: "Share login details with the member. In production this would be sent via SMS/WhatsApp." });
+  } catch (err) { next(err); }
+});
+
+groupsRouter.post("/:groupId/invites/accept", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const groupId = String(req.params.groupId);
+    const membership = await prisma.groupMember.findUnique({ where: { groupId_userId: { groupId, userId: req.user!.id } } });
+    if (!membership) return res.status(404).json({ error: "Membership not found" });
+    if (membership.status !== "INVITED") return res.status(409).json({ error: "No pending invite for this account" });
+    const updated = await prisma.groupMember.update({ where: { id: membership.id }, data: { status: "ACTIVE", statusReason: "Invite accepted", statusChangedAt: new Date(), statusChangedById: req.user!.id }, include: { user: { select: { id:true, name:true, phone:true, email:true } }, role: { select: { id:true, name:true } } } });
+    await prisma.auditLog.create({ data: { groupId, actorId: req.user!.id, action: "MEMBER_INVITE_ACCEPTED", entityType: "GroupMember", entityId: membership.id, metadata: JSON.stringify({}) } });
+    res.json({ member: updated });
+  } catch (err) { next(err); }
+});

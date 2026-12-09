@@ -7,7 +7,7 @@ type Props = { user: User; memberships: Membership[]; onLogout: () => void; refr
 function fmtKsh(n: number) { return "KSh " + Number(n || 0).toLocaleString("en-KE"); }
 
 export default function AppShell({ user, memberships, onLogout, refreshMe }: Props) {
-  const [groupId, setGroupId] = useState(memberships[0]?.groupId || "");
+  const [groupId, setGroupId] = useState((memberships.find((m:any)=>(m.status||'ACTIVE')==='ACTIVE') || memberships[0])?.groupId || "");
   const [tab, setTab] = useState<"dashboard" | "contributions" | "ledger" | "members" | "reports" | "settings" | "approvals">("dashboard");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +63,10 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
   const [newMemberNationalId, setNewMemberNationalId] = useState("");
   const [newMemberNextOfKinName, setNewMemberNextOfKinName] = useState("");
   const [newMemberNextOfKinPhone, setNewMemberNextOfKinPhone] = useState("");
+  const [newMemberBeneficiaryName, setNewMemberBeneficiaryName] = useState("");
+  const [newMemberBeneficiaryPhone, setNewMemberBeneficiaryPhone] = useState("");
+  const [newMemberBeneficiaryRelation, setNewMemberBeneficiaryRelation] = useState("");
+  const [inviteMode, setInviteMode] = useState(false);
   const [addingMember, setAddingMember] = useState(false);
 
   // create group form
@@ -83,11 +87,13 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
   const [settingsBooksClosedThrough, setSettingsBooksClosedThrough] = useState("");
   const [savingSettings, setSavingSettings] = useState(false);
 
-  const activeMembership = useMemo(() => memberships.find(m => m.groupId === groupId) || memberships[0], [memberships, groupId]);
+  const activeMemberships = useMemo(() => memberships.filter((m:any) => (m.status || 'ACTIVE') === 'ACTIVE'), [memberships]);
+  const invitedMemberships = useMemo(() => memberships.filter((m:any) => m.status === 'INVITED'), [memberships]);
+  const activeMembership = useMemo(() => activeMemberships.find((m:any) => m.groupId === groupId) || activeMemberships[0], [activeMemberships, groupId]);
   const roleName = (activeMembership?.role?.name || "Member").toLowerCase();
   const canManage = ["admin","treasurer","chairperson","secretary","accountant"].includes(roleName);
 
-  useEffect(() => { if (!groupId && memberships[0]) setGroupId(memberships[0].groupId); }, [memberships, groupId]);
+  useEffect(() => { if (!groupId && activeMemberships[0]) setGroupId(activeMemberships[0].groupId); }, [activeMemberships, groupId]);
 
   async function loadAll() {
     if (!groupId) return;
@@ -252,12 +258,36 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
     if (nextOfKinName === null) return;
     const nextOfKinPhone = window.prompt('Next of kin phone (optional):', member.nextOfKinPhone || '');
     if (nextOfKinPhone === null) return;
+    const beneficiaryName = window.prompt('Beneficiary name (optional):', member.beneficiaryName || '');
+    if (beneficiaryName === null) return;
+    const beneficiaryPhone = window.prompt('Beneficiary phone (optional):', member.beneficiaryPhone || '');
+    if (beneficiaryPhone === null) return;
+    const beneficiaryRelation = window.prompt('Beneficiary relation (optional):', member.beneficiaryRelation || '');
+    if (beneficiaryRelation === null) return;
     await updateMember(member.id, {
       memberNo: memberNo.trim() || undefined,
       nationalId: nationalId.trim() || null,
       nextOfKinName: nextOfKinName.trim() || null,
       nextOfKinPhone: nextOfKinPhone.trim() || null,
+      beneficiaryName: beneficiaryName.trim() || null,
+      beneficiaryPhone: beneficiaryPhone.trim() || null,
+      beneficiaryRelation: beneficiaryRelation.trim() || null,
     });
+  }
+
+  async function recordExitSettlement(member: any) {
+    if (!groupId) return;
+    const amountStr = window.prompt(`Exit settlement amount for ${member.user?.name || 'member'} (KES, 0 allowed):`, String(member.exitSettlementAmount ?? 0));
+    if (amountStr === null) return;
+    const amount = Number(amountStr);
+    if (!Number.isFinite(amount) || amount < 0) { setError('Invalid settlement amount.'); return; }
+    const note = window.prompt('Settlement note (optional):', '') ?? '';
+    if (!window.confirm(`Record exit settlement of ${fmtKsh(amount)} for ${member.user?.name || 'member'}?`)) return;
+    try {
+      await api<any>(`/api/groups/${groupId}/members/${member.id}/exit-settlement`, { method:'POST', body: JSON.stringify({ amount: Math.round(amount), note: note || undefined }) });
+      setNotice('Exit settlement recorded.');
+      await loadAll();
+    } catch (e:any) { setError(e.message); }
   }
 
   async function changeMemberStatus(member: any, nextStatus: 'ACTIVE' | 'SUSPENDED' | 'EXITED') {
@@ -400,6 +430,16 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
       .catch((e:any) => setError(e.message || 'Export failed'));
   }
 
+  async function acceptInvite(invite: any) {
+    setError(null); setNotice(null);
+    try {
+      await api<any>(`/api/groups/${invite.groupId}/invites/accept`, { method:'POST' });
+      setNotice(`You joined ${invite.group?.name || 'the group'}.`);
+      await refreshMe();
+      setGroupId(invite.groupId);
+    } catch(e:any){ setError(e.message); }
+  }
+
   async function submitMember(e: React.FormEvent) {
     e.preventDefault();
     if (!groupId) return;
@@ -474,11 +514,11 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
             <div className="min-w-0">
               <div className="font-bold text-slate-900 leading-tight">Jumuika</div>
               <div className="text-xs text-slate-500 truncate">
-                {memberships.length > 0 ? (
+                {activeMemberships.length > 0 ? (
                   <select value={groupId} onChange={e=>setGroupId(e.target.value)} className="bg-transparent focus:outline-none text-slate-600 max-w-[260px]">
-                    {memberships.map(m => <option key={m.groupId} value={m.groupId}>{(m as any).group?.name || m.groupId}</option>)}
+                    {activeMemberships.map((m:any) => <option key={m.groupId} value={m.groupId}>{m.group?.name || m.groupId}</option>)}
                   </select>
-                ) : "No group"}
+                ) : (invitedMemberships.length>0 ? "Pending invite" : "No group")}
               </div>
             </div>
           </div>
@@ -496,6 +536,23 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
         {error && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
         {notice && <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div>}
 
+        {invitedMemberships.length > 0 && (
+          <div className="mb-4">
+            <Card title="Pending group invitations" subtitle="Accept to join the group.">
+              <div className="space-y-2">
+                {invitedMemberships.map((inv:any) => (
+                  <div key={inv.groupId} className="flex items-center justify-between gap-3 border border-amber-200 bg-amber-50 rounded-xl p-3">
+                    <div>
+                      <div className="font-medium text-slate-900">{inv.group?.name || inv.groupId}</div>
+                      <div className="text-xs text-slate-500">Role: {inv.role?.name || 'Member'} ? Status: INVITED</div>
+                    </div>
+                    <button onClick={()=>acceptInvite(inv)} className="px-3 py-2 rounded-lg bg-emerald-700 text-white text-sm font-semibold hover:bg-emerald-800">Accept invite</button>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          </div>
+        )}
         {!groupId ? (
           <div className="max-w-xl">
             <Card title="Create your first group" subtitle="Start a group, configure funds and contribution plans, then add members.">
@@ -1054,7 +1111,7 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                             <td className="py-2 pr-3 font-medium">{m.memberNo || "-"}</td>
                             <td className="py-2 pr-3">
                               <div className="font-medium text-slate-900">{m.user?.name}</div>
-                              <div className="text-[11px] text-slate-400">{[m.nationalId ? `ID: ${m.nationalId}` : null, m.nextOfKinName ? `NOK: ${m.nextOfKinName}${m.nextOfKinPhone ? ' ('+m.nextOfKinPhone+')' : ''}` : null].filter(Boolean).join(' ? ') || '?'}</div>
+                              <div className="text-[11px] text-slate-400">{[m.nationalId ? `ID: ${m.nationalId}` : null, m.nextOfKinName ? `NOK: ${m.nextOfKinName}${m.nextOfKinPhone ? ' ('+m.nextOfKinPhone+')' : ''}` : null, m.beneficiaryName ? `Ben: ${m.beneficiaryName}${m.beneficiaryRelation ? ' ('+m.beneficiaryRelation+')' : ''}` : null].filter(Boolean).join(' ? ') || '?'}</div>
                             </td>
                             <td className="py-2 pr-3">{m.user?.phone}</td>
                             <td className="py-2 pr-3">
@@ -1092,8 +1149,10 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                                 {m.user?.id !== user.id && m.status !== 'ACTIVE' && <button onClick={()=>changeMemberStatus(m,'ACTIVE')} className="text-xs px-2 py-1 rounded border border-emerald-200 text-emerald-800">Activate</button>}
                                 {m.user?.id !== user.id && m.status === 'ACTIVE' && <button onClick={()=>changeMemberStatus(m,'SUSPENDED')} className="text-xs px-2 py-1 rounded border border-amber-200 text-amber-800">Suspend</button>}
                                 {m.user?.id !== user.id && m.status !== 'EXITED' && <button onClick={()=>changeMemberStatus(m,'EXITED')} className="text-xs px-2 py-1 rounded border border-rose-200 text-rose-800">Exit</button>}
+                                {m.status==='EXITED' && <button onClick={()=>recordExitSettlement(m)} className="text-xs px-2 py-1 rounded border border-amber-300 text-amber-900">Settle exit</button>}
                               </div>
                             )}{m.statusReason && <div className="text-[11px] text-slate-400 mt-1 max-w-[260px]"><span className="font-medium">Reason:</span> {m.statusReason}</div>}
+                            {m.status==='EXITED' && <div className="text-[11px] text-slate-500 mt-1">{m.exitSettledAt ? `Settled: ${fmtKsh(m.exitSettlementAmount||0)} on ${new Date(m.exitSettledAt).toLocaleDateString()}` : 'Exit settlement: pending'}</div>}
                             {memberHistoryId===m.id && (
                               <div className="mt-2 p-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] max-w-[320px]">
                                 <div className="font-semibold text-slate-700 mb-1">Status/profile history</div>
@@ -1122,7 +1181,11 @@ export default function AppShell({ user, memberships, onLogout, refreshMe }: Pro
                       <label className="block text-sm"><span className="text-slate-700">National ID (optional)</span><input value={newMemberNationalId} onChange={e=>setNewMemberNationalId(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
                       <label className="block text-sm"><span className="text-slate-700">Next of kin (optional)</span><input value={newMemberNextOfKinName} onChange={e=>setNewMemberNextOfKinName(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
                       <label className="block text-sm"><span className="text-slate-700">Next of kin phone (optional)</span><input value={newMemberNextOfKinPhone} onChange={e=>setNewMemberNextOfKinPhone(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
-                      <div className="flex items-end"><button disabled={addingMember} className="w-full px-4 py-2.5 rounded-xl bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-60">{addingMember?"Adding...":"Add member"}</button></div>
+                      <label className="block text-sm"><span className="text-slate-700">Beneficiary name (optional)</span><input value={newMemberBeneficiaryName} onChange={e=>setNewMemberBeneficiaryName(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+                      <label className="block text-sm"><span className="text-slate-700">Beneficiary phone (optional)</span><input value={newMemberBeneficiaryPhone} onChange={e=>setNewMemberBeneficiaryPhone(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" /></label>
+                      <label className="block text-sm"><span className="text-slate-700">Beneficiary relation (optional)</span><input value={newMemberBeneficiaryRelation} onChange={e=>setNewMemberBeneficiaryRelation(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" placeholder="Spouse, child..." /></label>
+                      <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={inviteMode} onChange={e=>setInviteMode(e.target.checked)} /> <span className="text-slate-700">Invite mode (mark as INVITED until accepted)</span></label>
+                      <div className="flex items-end"><button disabled={addingMember} className="w-full px-4 py-2.5 rounded-xl bg-emerald-700 text-white font-semibold hover:bg-emerald-800 disabled:opacity-60">{addingMember?"Saving...":(inviteMode?"Send invite":"Add member")}</button></div>
                     </form>
                   </Card>
                 )}

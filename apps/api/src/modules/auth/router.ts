@@ -61,7 +61,7 @@ authRouter.get("/me", requireAuth, async (req: AuthedRequest, res, next) => {
       select: {
         id: true, name: true, phone: true, email: true,
         memberships: {
-          where: { status: "ACTIVE" },
+          where: { status: { in: ["ACTIVE", "INVITED"] } },
           include: { group: { select: { id: true, name: true, location: true, currency: true } }, role: { select: { id: true, name: true } } },
           orderBy: { createdAt: "asc" },
         },
@@ -71,3 +71,4 @@ authRouter.get("/me", requireAuth, async (req: AuthedRequest, res, next) => {
     res.json({ user });
   } catch (err) { next(err); }
 });
+
